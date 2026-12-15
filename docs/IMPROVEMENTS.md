@@ -87,6 +87,13 @@ idle time unchanged.
 - **UFS storage wakes up faster**: the clock-ungate work after an idle gap runs
   at high priority on LineageOS and DerpFest, and the UFS power-QoS settings
   can now be tuned at runtime.
+- **UFS power-QoS vote off by default** (LineageOS and DerpFest): each storage
+  request used to keep all CPUs of the submitting cluster in shallow idle during
+  the I/O and for 10 ms after it. With it off, read latency is unchanged and
+  the big cores reach deep idle 88% of the time during heavy writes instead of
+  24%.
+  `echo 1 > /sys/devices/platform/soc/1d84000.ufshc/pm_qos_enable` restores
+  it. PixelOS and crDroid replaced it with a lighter vote on one CPU.
 - **Hardware CRC32** (ARMv8 instructions) for f2fs and ext4 metadata checksums.
 - **Faster name lookups** on case-insensitive folders (exact match tried first,
   as in mainline) and cheaper ext4 extended-attribute caching.
