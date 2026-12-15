@@ -1,0 +1,136 @@
+diff --git a/drivers/devfreq/arm-memlat-mon.c b/drivers/devfreq/arm-memlat-mon.c
+index 740dc6f8d..a381c4803 100644
+--- a/drivers/devfreq/arm-memlat-mon.c
++++ b/drivers/devfreq/arm-memlat-mon.c
+@@ -33,6 +33,8 @@
+ #include "governor_memlat.h"
+ #include <linux/perf_event.h>
+ #include <linux/of_device.h>
++#include <linux/sched.h>
++#include <linux/smp.h>
+ 
+ enum ev_index {
+ 	INST_IDX,
+@@ -125,13 +127,119 @@ static void read_perf_counters(int cpu, struct cpu_grp_info *cpu_grp)
+ 	}
+ }
+ 
++/*
++ * Reading a remote CPU's counters with perf_event_read_value() costs one
++ * synchronous IPI per event, sent and waited for one at a time with
++ * preemption off. Instead, send every busy CPU of the group a single
++ * asynchronous IPI that reads all of its events locally, let them run in
++ * parallel and sleep until the last one is done. The local CPU and idle
++ * CPUs (whose counts perf returns without an IPI) are read directly.
++ */
++struct memlat_ipi_data {
++	unsigned long cnts[NR_CPUS][NUM_EVENTS];
++	struct task_struct *waiter;
++	struct cpu_grp_info *cpu_grp;
++	atomic_t cpus_left;
++};
++
++static unsigned long read_event_local(struct event_data *event)
++{
++	unsigned long ev_count;
++	u64 total;
++
++	if (!event->pevent ||
++	    perf_event_read_local(event->pevent, &total, NULL, NULL))
++		return 0;
++
++	ev_count = total - event->prev_count;
++	event->prev_count = total;
++	return ev_count;
++}
++
++static void read_evs_ipi(void *info)
++{
++	struct memlat_ipi_data *ipd = info;
++	int cpu = smp_processor_id();
++	struct cpu_pmu_stats *cpustats = to_cpustats(ipd->cpu_grp, cpu);
++	struct task_struct *waiter = ipd->waiter;
++	int ev;
++
++	for (ev = 0; ev < NUM_EVENTS; ev++)
++		ipd->cnts[cpu][ev] = read_event_local(&cpustats->events[ev]);
++
++	/* ipd lives on the waiter's stack: don't touch it after the last bit */
++	get_task_struct(waiter);
++	if (atomic_fetch_andnot(BIT(cpu), &ipd->cpus_left) == BIT(cpu))
++		wake_up_process(waiter);
++	put_task_struct(waiter);
++}
++
++static void compute_perf_counters(struct memlat_ipi_data *ipd, int cpu)
++{
++	struct cpu_grp_info *cpu_grp = ipd->cpu_grp;
++	struct cpu_pmu_stats *cpustats = to_cpustats(cpu_grp, cpu);
++	struct dev_stats *devstats = to_devstats(cpu_grp, cpu);
++	unsigned long cyc_cnt, stall_cnt;
++
++	devstats->inst_count = ipd->cnts[cpu][INST_IDX];
++	devstats->mem_count = ipd->cnts[cpu][CM_IDX];
++	cyc_cnt = ipd->cnts[cpu][CYC_IDX];
++	devstats->freq = compute_freq(cpustats, cyc_cnt);
++	if (cpustats->events[STALL_CYC_IDX].pevent) {
++		stall_cnt = min(ipd->cnts[cpu][STALL_CYC_IDX], cyc_cnt);
++		devstats->stall_pct = mult_frac(100, stall_cnt, cyc_cnt);
++	} else {
++		devstats->stall_pct = 100;
++	}
++}
++
+ static unsigned long get_cnt(struct memlat_hwmon *hw)
+ {
+-	int cpu;
+ 	struct cpu_grp_info *cpu_grp = to_cpu_grp(hw);
++	call_single_data_t csd[NR_CPUS];
++	struct memlat_ipi_data ipd;
++	unsigned long sent = 0;
++	int cpu, this_cpu;
+ 
+-	for_each_cpu(cpu, &cpu_grp->cpus)
+-		read_perf_counters(cpu, cpu_grp);
++	ipd.waiter = current;
++	ipd.cpu_grp = cpu_grp;
++
++	this_cpu = get_cpu();
++	for_each_cpu(cpu, &cpu_grp->cpus) {
++		if (cpu != this_cpu && cpu_online(cpu) && !idle_cpu(cpu))
++			sent |= BIT(cpu);
++	}
++	atomic_set(&ipd.cpus_left, sent);
++	for_each_cpu(cpu, to_cpumask(&sent)) {
++		csd[cpu].func = read_evs_ipi;
++		csd[cpu].info = &ipd;
++		csd[cpu].flags = 0;
++		if (smp_call_function_single_async(cpu, &csd[cpu])) {
++			sent &= ~BIT(cpu);
++			atomic_andnot(BIT(cpu), &ipd.cpus_left);
++		}
++	}
++	put_cpu();
++
++	/* This CPU and idle CPUs, while the IPIs run */
++	for_each_cpu(cpu, &cpu_grp->cpus) {
++		if (!(sent & BIT(cpu)))
++			read_perf_counters(cpu, cpu_grp);
++	}
++
++	if (!sent)
++		return 0;
++
++	for (;;) {
++		set_current_state(TASK_UNINTERRUPTIBLE);
++		if (!atomic_read_acquire(&ipd.cpus_left))
++			break;
++		schedule();
++	}
++	__set_current_state(TASK_RUNNING);
++
++	for_each_cpu(cpu, to_cpumask(&sent))
++		compute_perf_counters(&ipd, cpu);
+ 
+ 	return 0;
+ }
