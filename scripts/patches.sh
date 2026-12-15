@@ -140,7 +140,7 @@ fi
 # commit/IRQ path and per submission in kgsl, from Sultan Alsawaf's sm8150 4.14
 # kernel. Each ROM gets the subset its tree does not carry yet (crDroid and
 # PixelOS already ship most of it).
-for p in display/sde-hotpath kgsl-hotpath kgsl-ioctl-wake; do
+for p in display/sde-hotpath display/sde-qos-remap kgsl-hotpath kgsl-ioctl-wake; do
     if [ -f "scripts/goodies/patches/$p/$ROM_IMPORT.patch" ]; then
         echo "-- Applying $p..."
         apply_patches "scripts/goodies/patches/$p/$ROM_IMPORT.patch"

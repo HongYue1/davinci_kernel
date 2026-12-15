@@ -1,0 +1,69 @@
+diff --git a/drivers/gpu/drm/msm/sde/sde_plane.c b/drivers/gpu/drm/msm/sde/sde_plane.c
+index 285ebf053..b141b8179 100644
+--- a/drivers/gpu/drm/msm/sde/sde_plane.c
++++ b/drivers/gpu/drm/msm/sde/sde_plane.c
+@@ -3889,6 +3889,7 @@ static int sde_plane_sspp_atomic_update(struct drm_plane *plane,
+ 	struct drm_crtc *crtc;
+ 	struct drm_framebuffer *fb;
+ 	struct sde_rect src, dst;
++	bool is_rt;
+ 	bool q16_data = true;
+ 	int idx;
+ 
+@@ -4033,12 +4034,17 @@ static int sde_plane_sspp_atomic_update(struct drm_plane *plane,
+ 
+ 	_sde_plane_set_scanout(plane, pstate, &psde->pipe_cfg, fb);
+ 
++	is_rt = sde_crtc_get_client_type(crtc) != NRT_CLIENT;
++	if (is_rt != psde->is_rt_pipe) {
++		psde->is_rt_pipe = is_rt;
++		pstate->dirty |= SDE_PLANE_DIRTY_QOS;
++	}
++
+ 	/* early out if nothing dirty */
+ 	if (!pstate->dirty)
+ 		return 0;
+ 	pstate->pending = true;
+ 
+-	psde->is_rt_pipe = (sde_crtc_get_client_type(crtc) != NRT_CLIENT);
+ 	_sde_plane_set_qos_ctrl(plane, false, SDE_PLANE_QOS_PANIC_CTRL);
+ 
+ 	/* update secure session flag */
+@@ -4247,8 +4253,11 @@ static int sde_plane_sspp_atomic_update(struct drm_plane *plane,
+ 				&psde->sharp_cfg);
+ 	}
+ 
+-	_sde_plane_set_qos_lut(plane, fb);
+-	_sde_plane_set_danger_lut(plane, fb);
++	if (pstate->dirty & (SDE_PLANE_DIRTY_QOS | SDE_PLANE_DIRTY_RECTS |
++			     SDE_PLANE_DIRTY_FORMAT)) {
++		_sde_plane_set_qos_lut(plane, fb);
++		_sde_plane_set_danger_lut(plane, fb);
++	}
+ 
+ 	if (plane->type != DRM_PLANE_TYPE_CURSOR) {
+ 		_sde_plane_set_qos_ctrl(plane, true, SDE_PLANE_QOS_PANIC_CTRL);
+@@ -4257,7 +4266,8 @@ static int sde_plane_sspp_atomic_update(struct drm_plane *plane,
+ 			_sde_plane_set_ts_prefill(plane, pstate);
+ 	}
+ 
+-	_sde_plane_set_qos_remap(plane);
++	if (pstate->dirty & SDE_PLANE_DIRTY_QOS)
++		_sde_plane_set_qos_remap(plane);
+ 
+ 	/* clear dirty */
+ 	pstate->dirty = 0x0;
+diff --git a/drivers/gpu/drm/msm/sde/sde_plane.h b/drivers/gpu/drm/msm/sde/sde_plane.h
+index bd8b633e2..4f1fb1db1 100644
+--- a/drivers/gpu/drm/msm/sde/sde_plane.h
++++ b/drivers/gpu/drm/msm/sde/sde_plane.h
+@@ -96,7 +96,8 @@ struct sde_plane_rot_state {
+ #define SDE_PLANE_DIRTY_VIG_GAMUT 0x20
+ #define SDE_PLANE_DIRTY_VIG_IGC 0x40
+ #define SDE_PLANE_DIRTY_DMA_IGC 0x80
+-#define SDE_PLANE_DIRTY_DMA_GC 0x100
++#define SDE_PLANE_DIRTY_DMA_GC  0x100
++#define SDE_PLANE_DIRTY_QOS     0x200
+ #define SDE_PLANE_DIRTY_CP (SDE_PLANE_DIRTY_VIG_GAMUT |\
+ 		SDE_PLANE_DIRTY_VIG_IGC | SDE_PLANE_DIRTY_DMA_IGC |\
+ 		SDE_PLANE_DIRTY_DMA_GC)
