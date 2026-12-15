@@ -86,6 +86,12 @@ echo "CONFIG_DEFAULT_BBR3=y" >> $MAIN_DEFCONFIG
 # CAKE qdisc
 echo "CONFIG_NET_SCH_CAKE=y" >> $MAIN_DEFCONFIG
 
+# Default qdisc: fq paces BBR3 flows (no TCP internal-pacing hrtimers); fq_codel built for tc users
+echo "CONFIG_NET_SCH_FQ=y" >> $MAIN_DEFCONFIG
+echo "CONFIG_NET_SCH_FQ_CODEL=y" >> $MAIN_DEFCONFIG
+echo "CONFIG_NET_SCH_DEFAULT=y" >> $MAIN_DEFCONFIG
+echo "CONFIG_DEFAULT_FQ=y" >> $MAIN_DEFCONFIG
+
 # Scheduler and memory features
 echo "CONFIG_SCHED_BORE=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_LRU_GEN=y" >> $MAIN_DEFCONFIG
