@@ -113,6 +113,14 @@ case "$ROM_IMPORT" in
     *)       apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint.patch" ;;
 esac
 
+# UFS clock-ungate work on a WQ_HIGHPRI queue (the first I/O after a 10 ms idle
+# gap waits for it); PixelOS and crDroid already have this.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying UFS clock gating WQ_HIGHPRI patch..."
+        apply_patches "scripts/goodies/patches/ufs/clk-gating-highpri.patch" ;;
+esac
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
