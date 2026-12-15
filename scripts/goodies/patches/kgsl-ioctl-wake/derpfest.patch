@@ -1,0 +1,377 @@
+diff --git a/drivers/gpu/msm/adreno.c b/drivers/gpu/msm/adreno.c
+index bff27b3fa..84172f637 100644
+--- a/drivers/gpu/msm/adreno.c
++++ b/drivers/gpu/msm/adreno.c
+@@ -17,7 +17,6 @@
+ #include <linux/of.h>
+ #include <linux/of_device.h>
+ #include <linux/delay.h>
+-#include <linux/input.h>
+ #include <linux/io.h>
+ #include <soc/qcom/scm.h>
+ #include <soc/qcom/boot_stats.h>
+@@ -63,7 +62,7 @@ MODULE_PARM_DESC(swfdetect, "Enable soft fault detection");
+ 
+ #define KGSL_LOG_LEVEL_DEFAULT 3
+ 
+-static void adreno_input_work(struct work_struct *work);
++static void adreno_pwr_on_work(struct work_struct *work);
+ static unsigned int counter_delta(struct kgsl_device *device,
+ 	unsigned int reg, unsigned int *counter);
+ 
+@@ -104,8 +103,6 @@ static struct adreno_device device_3d0 = {
+ 	.ft_policy = KGSL_FT_DEFAULT_POLICY,
+ 	.ft_pf_policy = KGSL_FT_PAGEFAULT_DEFAULT_POLICY,
+ 	.long_ib_detect = 1,
+-	.input_work = __WORK_INITIALIZER(device_3d0.input_work,
+-		adreno_input_work),
+ 	.pwrctrl_flag = BIT(ADRENO_HWCG_CTRL) | BIT(ADRENO_THROTTLING_CTRL),
+ 	.profile.enabled = false,
+ 	.active_list = LIST_HEAD_INIT(device_3d0.active_list),
+@@ -117,6 +114,8 @@ static struct adreno_device device_3d0 = {
+ 		.skipsaverestore = 1,
+ 		.usesgmem = 1,
+ 	},
++	.pwr_on_work = __WORK_INITIALIZER(device_3d0.pwr_on_work,
++		adreno_pwr_on_work),
+ };
+ 
+ /* Ptr to array for the current set of fault detect registers */
+@@ -138,9 +137,6 @@ static unsigned int adreno_ft_regs_default[] = {
+ /* Nice level for the higher priority GPU start thread */
+ int adreno_wake_nice = -7;
+ 
+-/* Number of milliseconds to stay active active after a wake on touch */
+-unsigned int adreno_wake_timeout = 100;
+-
+ /**
+  * adreno_readreg64() - Read a 64bit register by getting its offset from the
+  * offset array defined in gpudev node
+@@ -370,152 +366,17 @@ void adreno_fault_detect_stop(struct adreno_device *adreno_dev)
+ 	adreno_dev->fast_hang_detect = 0;
+ }
+ 
+-/*
+- * A workqueue callback responsible for actually turning on the GPU after a
+- * touch event. kgsl_pwrctrl_change_state(ACTIVE) is used without any
+- * active_count protection to avoid the need to maintain state.  Either
+- * somebody will start using the GPU or the idle timer will fire and put the
+- * GPU back into slumber.
+- */
+-static void adreno_input_work(struct work_struct *work)
++static void adreno_pwr_on_work(struct work_struct *work)
+ {
+-	struct adreno_device *adreno_dev = container_of(work,
+-			struct adreno_device, input_work);
++	struct adreno_device *adreno_dev =
++		container_of(work, typeof(*adreno_dev), pwr_on_work);
+ 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+ 
+ 	mutex_lock(&device->mutex);
+-
+-	device->flags |= KGSL_FLAG_WAKE_ON_TOUCH;
+-
+-	/*
+-	 * Don't schedule adreno_start in a high priority workqueue, we are
+-	 * already in a workqueue which should be sufficient
+-	 */
+ 	kgsl_pwrctrl_change_state(device, KGSL_STATE_ACTIVE);
+-
+-	/*
+-	 * When waking up from a touch event we want to stay active long enough
+-	 * for the user to send a draw command.  The default idle timer timeout
+-	 * is shorter than we want so go ahead and push the idle timer out
+-	 * further for this special case
+-	 */
+-	mod_timer(&device->idle_timer,
+-		jiffies + msecs_to_jiffies(adreno_wake_timeout));
+ 	mutex_unlock(&device->mutex);
+ }
+ 
+-/*
+- * Process input events and schedule work if needed.  At this point we are only
+- * interested in groking EV_ABS touchscreen events
+- */
+-static void adreno_input_event(struct input_handle *handle, unsigned int type,
+-		unsigned int code, int value)
+-{
+-	struct kgsl_device *device = handle->handler->private;
+-	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
+-
+-	/* Only consider EV_ABS (touch) events */
+-	if (type != EV_ABS)
+-		return;
+-
+-	/*
+-	 * Don't do anything if anything hasn't been rendered since we've been
+-	 * here before
+-	 */
+-
+-	if (device->flags & KGSL_FLAG_WAKE_ON_TOUCH)
+-		return;
+-
+-	/*
+-	 * If the device is in nap, kick the idle timer to make sure that we
+-	 * don't go into slumber before the first render. If the device is
+-	 * already in slumber schedule the wake.
+-	 */
+-
+-	if (device->state == KGSL_STATE_NAP) {
+-		/*
+-		 * Set the wake on touch bit to keep from coming back here and
+-		 * keeping the device in nap without rendering
+-		 */
+-
+-		device->flags |= KGSL_FLAG_WAKE_ON_TOUCH;
+-
+-		mod_timer(&device->idle_timer,
+-			jiffies + device->pwrctrl.interval_timeout);
+-	} else if (device->state == KGSL_STATE_SLUMBER) {
+-		schedule_work(&adreno_dev->input_work);
+-	}
+-}
+-
+-#ifdef CONFIG_INPUT
+-static int adreno_input_connect(struct input_handler *handler,
+-		struct input_dev *dev, const struct input_device_id *id)
+-{
+-	struct input_handle *handle;
+-	int ret;
+-
+-	handle = kzalloc(sizeof(*handle), GFP_KERNEL);
+-	if (handle == NULL)
+-		return -ENOMEM;
+-
+-	handle->dev = dev;
+-	handle->handler = handler;
+-	handle->name = handler->name;
+-
+-	ret = input_register_handle(handle);
+-	if (ret) {
+-		kfree(handle);
+-		return ret;
+-	}
+-
+-	ret = input_open_device(handle);
+-	if (ret) {
+-		input_unregister_handle(handle);
+-		kfree(handle);
+-	}
+-
+-	return ret;
+-}
+-
+-static void adreno_input_disconnect(struct input_handle *handle)
+-{
+-	input_close_device(handle);
+-	input_unregister_handle(handle);
+-	kfree(handle);
+-}
+-#else
+-static int adreno_input_connect(struct input_handler *handler,
+-		struct input_dev *dev, const struct input_device_id *id)
+-{
+-	return 0;
+-}
+-static void adreno_input_disconnect(struct input_handle *handle) {}
+-#endif
+-
+-/*
+- * We are only interested in EV_ABS events so only register handlers for those
+- * input devices that have EV_ABS events
+- */
+-static const struct input_device_id adreno_input_ids[] = {
+-	{
+-		.flags = INPUT_DEVICE_ID_MATCH_EVBIT,
+-		.evbit = { BIT_MASK(EV_ABS) },
+-		/* assumption: MT_.._X & MT_.._Y are in the same long */
+-		.absbit = { [BIT_WORD(ABS_MT_POSITION_X)] =
+-				BIT_MASK(ABS_MT_POSITION_X) |
+-				BIT_MASK(ABS_MT_POSITION_Y) },
+-	},
+-	{ },
+-};
+-
+-static struct input_handler adreno_input_handler = {
+-	.event = adreno_input_event,
+-	.connect = adreno_input_connect,
+-	.disconnect = adreno_input_disconnect,
+-	.name = "kgsl",
+-	.id_table = adreno_input_ids,
+-};
+-
+ /*
+  * _soft_reset() - Soft reset GPU
+  * @adreno_dev: Pointer to adreno device
+@@ -1173,9 +1034,6 @@ static int adreno_of_get_power(struct adreno_device *adreno_dev,
+ 	device->pwrctrl.bus_control = of_property_read_bool(node,
+ 		"qcom,bus-control");
+ 
+-	device->pwrctrl.input_disable = of_property_read_bool(node,
+-		"qcom,disable-wake-on-touch");
+-
+ 	return 0;
+ }
+ 
+@@ -1470,21 +1328,6 @@ static int adreno_probe(struct platform_device *pdev)
+ 			"Failed to get gpuhtw LLC slice descriptor %ld\n",
+ 			PTR_ERR(adreno_dev->gpuhtw_llc_slice));
+ 
+-#ifdef CONFIG_INPUT
+-	if (!device->pwrctrl.input_disable) {
+-		adreno_input_handler.private = device;
+-		/*
+-		 * It isn't fatal if we cannot register the input handler.  Sad,
+-		 * perhaps, but not fatal
+-		 */
+-		if (input_register_handler(&adreno_input_handler)) {
+-			adreno_input_handler.private = NULL;
+-			KGSL_DRV_ERR(device,
+-				"Unable to register the input handler\n");
+-		}
+-	}
+-#endif
+-
+ 	place_marker("M - DRIVER GPU Ready");
+ out:
+ 	if (status) {
+@@ -1537,10 +1380,6 @@ static int adreno_remove(struct platform_device *pdev)
+ 	/* The memory is fading */
+ 	_adreno_free_memories(adreno_dev);
+ 
+-#ifdef CONFIG_INPUT
+-	if (adreno_input_handler.private)
+-		input_unregister_handler(&adreno_input_handler);
+-#endif
+ 	adreno_sysfs_close(adreno_dev);
+ 
+ 	adreno_coresight_remove(adreno_dev);
+diff --git a/drivers/gpu/msm/adreno.h b/drivers/gpu/msm/adreno.h
+index 76a8427bf..25f555aca 100644
+--- a/drivers/gpu/msm/adreno.h
++++ b/drivers/gpu/msm/adreno.h
+@@ -482,7 +482,7 @@ enum gpu_coresight_sources {
+  * @dispatcher: Container for adreno GPU dispatcher
+  * @pwron_fixup: Command buffer to run a post-power collapse shader workaround
+  * @pwron_fixup_dwords: Number of dwords in the command buffer
+- * @input_work: Work struct for turning on the GPU after a touch event
++ * @pwr_on_work: Work struct for turning on the GPU
+  * @busy_data: Struct holding GPU VBIF busy stats
+  * @ram_cycles_lo: Number of DDR clock cycles for the monitor session (Only
+  * DDR channel 0 read cycles in case of GBIF)
+@@ -562,7 +562,7 @@ struct adreno_device {
+ 	struct adreno_dispatcher dispatcher;
+ 	struct kgsl_memdesc pwron_fixup;
+ 	unsigned int pwron_fixup_dwords;
+-	struct work_struct input_work;
++	struct work_struct pwr_on_work;
+ 	struct adreno_busy_data busy_data;
+ 	unsigned int ram_cycles_lo;
+ 	unsigned int ram_cycles_lo_ch1_read;
+@@ -1145,7 +1145,6 @@ extern struct adreno_gpudev adreno_a5xx_gpudev;
+ extern struct adreno_gpudev adreno_a6xx_gpudev;
+ 
+ extern int adreno_wake_nice;
+-extern unsigned int adreno_wake_timeout;
+ 
+ int adreno_start(struct kgsl_device *device, int priority);
+ int adreno_soft_reset(struct kgsl_device *device);
+diff --git a/drivers/gpu/msm/adreno_dispatch.c b/drivers/gpu/msm/adreno_dispatch.c
+index 5ae34e098..7edb01799 100644
+--- a/drivers/gpu/msm/adreno_dispatch.c
++++ b/drivers/gpu/msm/adreno_dispatch.c
+@@ -1153,12 +1153,6 @@ static inline int _verify_cmdobj(struct kgsl_device_private *dev_priv,
+ 					&ADRENO_CONTEXT(context)->base, ib)
+ 					== false)
+ 					return -EINVAL;
+-			/*
+-			 * Clear the wake on touch bit to indicate an IB has
+-			 * been submitted since the last time we set it.
+-			 * But only clear it when we have rendering commands.
+-			 */
+-			device->flags &= ~KGSL_FLAG_WAKE_ON_TOUCH;
+ 		}
+ 
+ 		/* A3XX does not have support for drawobj profiling */
+diff --git a/drivers/gpu/msm/adreno_sysfs.c b/drivers/gpu/msm/adreno_sysfs.c
+index 63005e8d7..7a0189dca 100644
+--- a/drivers/gpu/msm/adreno_sysfs.c
++++ b/drivers/gpu/msm/adreno_sysfs.c
+@@ -649,7 +649,6 @@ static ADRENO_SYSFS_BOOL(gpu_llc_slice_enable);
+ static ADRENO_SYSFS_BOOL(gpuhtw_llc_slice_enable);
+ 
+ static DEVICE_INT_ATTR(wake_nice, 0644, adreno_wake_nice);
+-static DEVICE_INT_ATTR(wake_timeout, 0644, adreno_wake_timeout);
+ 
+ static ADRENO_SYSFS_BOOL(sptp_pc);
+ static ADRENO_SYSFS_BOOL(lm);
+@@ -674,7 +673,6 @@ static const struct attribute *_attr_list[] = {
+ 	&adreno_attr_ft_long_ib_detect.attr.attr,
+ 	&adreno_attr_ft_hang_intr_status.attr.attr,
+ 	&dev_attr_wake_nice.attr.attr,
+-	&dev_attr_wake_timeout.attr.attr,
+ 	&adreno_attr_sptp_pc.attr.attr,
+ 	&adreno_attr_lm.attr.attr,
+ 	&adreno_attr_preemption.attr.attr,
+diff --git a/drivers/gpu/msm/kgsl_device.h b/drivers/gpu/msm/kgsl_device.h
+index 7bf0bf9a4..07a19a758 100644
+--- a/drivers/gpu/msm/kgsl_device.h
++++ b/drivers/gpu/msm/kgsl_device.h
+@@ -69,7 +69,6 @@ enum kgsl_event_results {
+ 	KGSL_EVENT_CANCELLED = 2,
+ };
+ 
+-#define KGSL_FLAG_WAKE_ON_TOUCH BIT(0)
+ #define KGSL_FLAG_SPARSE        BIT(1)
+ 
+ /*
+diff --git a/drivers/gpu/msm/kgsl_ioctl.c b/drivers/gpu/msm/kgsl_ioctl.c
+index 8514fe774..7c8c14817 100644
+--- a/drivers/gpu/msm/kgsl_ioctl.c
++++ b/drivers/gpu/msm/kgsl_ioctl.c
+@@ -17,6 +17,7 @@
+ #include <linux/fs.h>
+ #include "kgsl_device.h"
+ #include "kgsl_sync.h"
++#include "adreno.h"
+ 
+ static const struct kgsl_ioctl kgsl_ioctl_funcs[] = {
+ 	KGSL_IOCTL_FUNC(IOCTL_KGSL_DEVICE_GETPROPERTY,
+@@ -169,12 +170,17 @@ static long __kgsl_ioctl(struct file *filep, unsigned int cmd,
+ {
+ 	struct kgsl_device_private *dev_priv = filep->private_data;
+ 	struct kgsl_device *device = dev_priv->device;
++	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
+ 	long ret;
+ 
+ 	if (unlikely(dev_priv->process_priv &&
+ 		     pid_nr(dev_priv->process_priv->pid) != task_tgid_nr(current)))
+ 		return -EPERM;
+ 
++	if (cmd == IOCTL_KGSL_GPU_COMMAND &&
++	    READ_ONCE(device->state) != KGSL_STATE_ACTIVE)
++		kgsl_schedule_work(&adreno_dev->pwr_on_work);
++
+ 	ret = kgsl_ioctl_helper(filep, cmd, arg, kgsl_ioctl_funcs,
+ 		ARRAY_SIZE(kgsl_ioctl_funcs));
+ 
+diff --git a/drivers/gpu/msm/kgsl_pwrctrl.h b/drivers/gpu/msm/kgsl_pwrctrl.h
+index 526fa2acc..bc57d0dd0 100644
+--- a/drivers/gpu/msm/kgsl_pwrctrl.h
++++ b/drivers/gpu/msm/kgsl_pwrctrl.h
+@@ -156,7 +156,6 @@ struct kgsl_regulator {
+  * @pm_qos_req_dma - the power management quality of service structure
+  * @pm_qos_active_latency - allowed CPU latency in microseconds when active
+  * @pm_qos_cpu_mask_latency - allowed CPU mask latency in microseconds
+- * @input_disable - To disable GPU wakeup on touch input event
+  * @pm_qos_wakeup_latency - allowed CPU latency in microseconds during wakeup
+  * @bus_control - true if the bus calculation is independent
+  * @bus_mod - modifier from the current power level for the bus vote
+@@ -218,7 +217,6 @@ struct kgsl_pwrctrl {
+ 	unsigned int pm_qos_active_latency;
+ 	unsigned int pm_qos_cpu_mask_latency;
+ 	unsigned int pm_qos_wakeup_latency;
+-	bool input_disable;
+ 	bool bus_control;
+ 	int bus_mod;
+ 	unsigned int bus_percent_ab;

@@ -1,0 +1,133 @@
+diff --git a/drivers/gpu/msm/adreno_ringbuffer.c b/drivers/gpu/msm/adreno_ringbuffer.c
+index 9adeb4560..d45bb9022 100644
+--- a/drivers/gpu/msm/adreno_ringbuffer.c
++++ b/drivers/gpu/msm/adreno_ringbuffer.c
+@@ -982,6 +982,7 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
+ 	struct kgsl_memobj_node *ib;
+ 	unsigned int numibs = 0;
+ 	unsigned int *link;
++	unsigned int link_onstack[SZ_256] __aligned(sizeof(long));
+ 	unsigned int *cmds;
+ 	struct kgsl_context *context;
+ 	struct adreno_context *drawctxt;
+@@ -1116,10 +1117,14 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
+ 	if (gpudev->ccu_invalidate)
+ 		dwords += 4;
+ 
+-	link = kcalloc(dwords, sizeof(unsigned int), GFP_KERNEL);
+-	if (!link) {
+-		ret = -ENOMEM;
+-		goto done;
++	if (dwords <= ARRAY_SIZE(link_onstack)) {
++		link = link_onstack;
++	} else {
++		link = kcalloc(dwords, sizeof(unsigned int), GFP_KERNEL);
++		if (!link) {
++			ret = -ENOMEM;
++			goto done;
++		}
+ 	}
+ 
+ 	cmds = link;
+@@ -1247,7 +1252,8 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
+ 	trace_kgsl_issueibcmds(device, context->id, numibs, drawobj->timestamp,
+ 			drawobj->flags, ret, drawctxt->type);
+ 
+-	kfree(link);
++	if (link != link_onstack)
++		kfree(link);
+ 	return ret;
+ }
+ 
+diff --git a/drivers/gpu/msm/kgsl_drawobj.c b/drivers/gpu/msm/kgsl_drawobj.c
+index f89881697..251c22ed9 100644
+--- a/drivers/gpu/msm/kgsl_drawobj.c
++++ b/drivers/gpu/msm/kgsl_drawobj.c
+@@ -528,8 +528,12 @@ int kgsl_drawobj_sync_add_sync(struct kgsl_device *device,
+ 	struct kgsl_drawobj_sync *syncobj,
+ 	struct kgsl_cmd_syncpoint *sync)
+ {
++	union {
++		struct kgsl_cmd_syncpoint_timestamp sync_timestamp;
++		struct kgsl_cmd_syncpoint_fence sync_fence;
++	} data;
+ 	void *priv;
+-	int ret, psize;
++	int psize;
+ 	struct kgsl_drawobj *drawobj = DRAWOBJ(syncobj);
+ 	int (*func)(struct kgsl_device *device,
+ 			struct kgsl_drawobj_sync *syncobj,
+@@ -539,10 +543,12 @@ int kgsl_drawobj_sync_add_sync(struct kgsl_device *device,
+ 	case KGSL_CMD_SYNCPOINT_TYPE_TIMESTAMP:
+ 		psize = sizeof(struct kgsl_cmd_syncpoint_timestamp);
+ 		func = drawobj_add_sync_timestamp;
++		priv = &data.sync_timestamp;
+ 		break;
+ 	case KGSL_CMD_SYNCPOINT_TYPE_FENCE:
+ 		psize = sizeof(struct kgsl_cmd_syncpoint_fence);
+ 		func = drawobj_add_sync_fence;
++		priv = &data.sync_fence;
+ 		break;
+ 	default:
+ 		KGSL_DRV_ERR(device,
+@@ -558,19 +564,10 @@ int kgsl_drawobj_sync_add_sync(struct kgsl_device *device,
+ 		return -EINVAL;
+ 	}
+ 
+-	priv = kzalloc(sync->size, GFP_KERNEL);
+-	if (priv == NULL)
+-		return -ENOMEM;
+-
+-	if (copy_from_user(priv, sync->priv, sync->size)) {
+-		kfree(priv);
++	if (copy_from_user(priv, sync->priv, sync->size))
+ 		return -EFAULT;
+-	}
+ 
+-	ret = func(device, syncobj, priv);
+-	kfree(priv);
+-
+-	return ret;
++	return func(device, syncobj, priv);
+ }
+ 
+ static void add_profiling_buffer(struct kgsl_device *device,
+diff --git a/drivers/gpu/msm/kgsl_ioctl.c b/drivers/gpu/msm/kgsl_ioctl.c
+index eec1ddb0e..dc574e119 100644
+--- a/drivers/gpu/msm/kgsl_ioctl.c
++++ b/drivers/gpu/msm/kgsl_ioctl.c
+@@ -165,7 +165,8 @@ long kgsl_ioctl_helper(struct file *filep, unsigned int cmd, unsigned long arg,
+ 	return ret;
+ }
+ 
+-long kgsl_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
++static long __kgsl_ioctl(struct file *filep, unsigned int cmd,
++			 unsigned long arg)
+ {
+ 	struct kgsl_device_private *dev_priv = filep->private_data;
+ 	struct kgsl_device *device = dev_priv->device;
+@@ -197,3 +198,24 @@ long kgsl_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
+ 
+ 	return ret;
+ }
++
++long kgsl_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
++{
++	/*
++	 * Optimistically assume the current task won't migrate to another CPU
++	 * and restrict the current CPU to shallow idle states so that it won't
++	 * take too long to finish running the ioctl whenever the ioctl runs a
++	 * command that sleeps, such as for memory allocation.
++	 */
++	struct pm_qos_request req = {
++		.type = PM_QOS_REQ_AFFINE_CORES,
++		.cpus_affine = ATOMIC_INIT(BIT(raw_smp_processor_id()))
++	};
++	long ret;
++
++	pm_qos_add_request(&req, PM_QOS_CPU_DMA_LATENCY, 100);
++	ret = __kgsl_ioctl(filep, cmd, arg);
++	pm_qos_remove_request(&req);
++
++	return ret;
++}
