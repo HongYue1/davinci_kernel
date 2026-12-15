@@ -131,3 +131,23 @@ if [ -f "$SMB5_LIB" ] && grep -q '^int smblib_set_prop_input_suspend(' "$SMB5_LI
 else
     gh_warn "smb5-lib.c: smblib_set_prop_input_suspend not found, dump_stack removal skipped"
 fi
+
+# Meltdown sysfs said "Vulnerable" on Kryo 470: its silver cores (QCOM part
+# 0x805, A55-based) are missing from kpti_safe_list. Add them as upstream does
+# (MIDR_QCOM_KRYO_4XX_SILVER); gold cores pass via their CSV3 field. Text only:
+# KPTI is off in these builds either way.
+CPUFEAT=arch/arm64/kernel/cpufeature.c
+if grep -q 'kpti_safe_list\[\] = {' "$CPUFEAT" && ! grep -q 'ARM_CPU_IMP_QCOM, 0x805' "$CPUFEAT"; then
+    echo "-- Adding Kryo 4xx Silver to the kpti safe list..."
+    awk '
+        /kpti_safe_list\[\] = \{/ { inl = 1 }
+        inl && /MIDR_ALL_VERSIONS\(MIDR_CORTEX_A73\),/ {
+            print
+            print "\t\tMIDR_ALL_VERSIONS(MIDR_CPU_MODEL(ARM_CPU_IMP_QCOM, 0x805)), /* Kryo 4xx Silver, upstream MIDR_QCOM_KRYO_4XX_SILVER */"
+            inl = 0
+            next
+        }
+        { print }
+    ' "$CPUFEAT" > "$CPUFEAT.nebula" && mv "$CPUFEAT.nebula" "$CPUFEAT"
+    grep -q 'ARM_CPU_IMP_QCOM, 0x805' "$CPUFEAT" || gh_warn "cpufeature.c: kpti_safe_list layout changed, Kryo 4xx Silver not added"
+fi
