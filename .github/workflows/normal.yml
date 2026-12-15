@@ -79,7 +79,7 @@ jobs:
     timeout-minutes: 180
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 3G
+      CCACHE_MAXSIZE: 1G  # ~200MB/ROM with DEBUG_INFO off; keeps 4 ROMs under the 10GB cache cap
       # Hits survive path changes and __DATE__/__TIME__
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_NOHASHDIR: "true"
