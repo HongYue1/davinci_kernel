@@ -131,12 +131,18 @@ echo "CONFIG_F2FS_FS_LZO=y" >> $MAIN_DEFCONFIG
 # Congestion control
 echo "CONFIG_TCP_CONG_ADVANCED=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_TCP_CONG_BBR=y" >> $MAIN_DEFCONFIG
-echo "CONFIG_TCP_CONG_BBR2=y" >> $MAIN_DEFCONFIG
+echo "CONFIG_TCP_CONG_BBR2=n" >> $MAIN_DEFCONFIG
 echo "CONFIG_TCP_CONG_BBR3=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_DEFAULT_BBR3=y" >> $MAIN_DEFCONFIG
 
 # CAKE qdisc
 echo "CONFIG_NET_SCH_CAKE=y" >> $MAIN_DEFCONFIG
+
+# Default qdisc: fq paces BBR3 flows (no TCP internal-pacing hrtimers); fq_codel built for tc users
+echo "CONFIG_NET_SCH_FQ=y" >> $MAIN_DEFCONFIG
+echo "CONFIG_NET_SCH_FQ_CODEL=y" >> $MAIN_DEFCONFIG
+echo "CONFIG_NET_SCH_DEFAULT=y" >> $MAIN_DEFCONFIG
+echo "CONFIG_DEFAULT_FQ=y" >> $MAIN_DEFCONFIG
 
 # Scheduler and memory features
 echo "CONFIG_SCHED_BORE=y" >> $MAIN_DEFCONFIG
@@ -155,6 +161,9 @@ echo "CONFIG_TCP_CONG_WESTWOOD=n" >> $MAIN_DEFCONFIG
 
 # Checkpoint/restore
 echo "CONFIG_CHECKPOINT_RESTORE=y" >> $MAIN_DEFCONFIG
+
+# ARMv8.1 LSE atomics (A76 + A55 both have them; LL/SC fallback patched out at boot)
+echo "CONFIG_ARM64_LSE_ATOMICS=y" >> $MAIN_DEFCONFIG
 
 # CPU tuning
 echo "-- Applying CPU tuning..."
