@@ -447,13 +447,20 @@ index 1439151..651ca26 100644
  	return delta;
  }
  
-@@ -950,7 +1050,13 @@ static void update_curr(struct cfs_rq *cfs_rq)
+@@ -950,7 +1050,20 @@ static void update_curr(struct cfs_rq *cfs_rq)
  	curr->sum_exec_runtime += delta_exec;
  	schedstat_add(cfs_rq->exec_clock, delta_exec);
  
 +#ifdef CONFIG_SCHED_BORE
-+	curr->burst_time += delta_exec;
-+	update_burst_penalty(curr);
++	/*
++	 * Burst accounting is per task: a group entity never goes through
++	 * restart_burst(), so its burst_time would only ever grow and its
++	 * burst_score with it, scaling the whole cgroup's vruntime up.
++	 */
++	if (entity_is_task(curr)) {
++		curr->burst_time += delta_exec;
++		update_burst_penalty(curr);
++	}
 +	curr->vruntime += max(1ULL, calc_delta_fair(delta_exec, curr));
 +#else
  	curr->vruntime += calc_delta_fair(delta_exec, curr);
@@ -461,7 +468,7 @@ index 1439151..651ca26 100644
  	update_min_vruntime(cfs_rq);
  
  	if (entity_is_task(curr)) {
-@@ -5432,6 +5538,15 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+@@ -5432,6 +5545,15 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
  	 */
  	schedtune_dequeue_task(p, cpu_of(rq));
  
@@ -477,7 +484,7 @@ index 1439151..651ca26 100644
  	for_each_sched_entity(se) {
  		cfs_rq = cfs_rq_of(se);
  		dequeue_entity(cfs_rq, se, flags);
-@@ -8940,10 +9055,12 @@ static void yield_task_fair(struct rq *rq)
+@@ -8940,10 +9062,12 @@ static void yield_task_fair(struct rq *rq)
  	/*
  	 * Are we the only task in the tree?
  	 */
@@ -490,7 +497,7 @@ index 1439151..651ca26 100644
  
  	if (curr->policy != SCHED_BATCH) {
  		update_rq_clock(rq);
-@@ -8951,6 +9068,13 @@ static void yield_task_fair(struct rq *rq)
+@@ -8951,6 +9075,13 @@ static void yield_task_fair(struct rq *rq)
  		 * Update run-time statistics of the 'current'.
  		 */
  		update_curr(cfs_rq);
@@ -504,7 +511,7 @@ index 1439151..651ca26 100644
  		/*
  		 * Tell update_rq_clock() that we've just updated,
  		 * so we don't do microscopic update in schedule()
-@@ -8958,6 +9082,18 @@ static void yield_task_fair(struct rq *rq)
+@@ -8958,6 +9089,18 @@ static void yield_task_fair(struct rq *rq)
  		 */
  		rq_clock_skip_update(rq, true);
  	}
@@ -523,7 +530,7 @@ index 1439151..651ca26 100644
  
  	set_skip_buddy(se);
  }
-@@ -12350,6 +12486,9 @@ static void task_fork_fair(struct task_struct *p)
+@@ -12350,6 +12493,9 @@ static void task_fork_fair(struct task_struct *p)
  		update_curr(cfs_rq);
  		se->vruntime = curr->vruntime;
  	}
