@@ -1,0 +1,23 @@
+Subject: [PATCH] scsi: ufs: Use WQ_HIGHPRI for gating work
+
+Same change as upstream "scsi: ufs: Use WQ_HIGHPRI for gating work"
+(mainline 5.11), already carried by the PixelOS and crDroid trees. UFS
+clocks gate after 10 ms idle, so the first request after most idle gaps
+waits for ungate_work; run it on a high-priority ordered workqueue instead
+of a normal-priority one (create_singlethread_workqueue is
+alloc_ordered_workqueue(WQ_MEM_RECLAIM) plus __WQ_LEGACY).
+
+---
+--- a/drivers/scsi/ufs/ufshcd.c
++++ b/drivers/scsi/ufs/ufshcd.c
+@@ -2536,8 +2536,8 @@
+ 
+ 	snprintf(wq_name, ARRAY_SIZE(wq_name), "ufs_clk_gating_%d",
+ 			hba->host->host_no);
+-	hba->clk_gating.clk_gating_workq =
+-		create_singlethread_workqueue(wq_name);
++	hba->clk_gating.clk_gating_workq = alloc_ordered_workqueue(wq_name,
++					WQ_MEM_RECLAIM | WQ_HIGHPRI);
+ 
+ 	gating->is_enabled = true;
+ 
