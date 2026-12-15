@@ -125,9 +125,6 @@ echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $MAIN_DEFCONFIG
 # ARMv8 CRC32/PMULL crc32 + crc32c: f2fs and ext4 metadata checksums go through
 # the crypto API, generic table code otherwise
 echo "CONFIG_CRYPTO_CRC32_ARM64_CE=y" >> $MAIN_DEFCONFIG
-# Goodix GTX8 debug tools (/dev/gtp_tools): unused by the ROMs, GTP_SEND_CONFIG
-# copies a user length into a 1024-byte buffer, heap overflow from root
-echo "CONFIG_TOUCHSCREEN_GOODIX_GTX8_TOOLS=n" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_LZ4=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_LZO=y" >> $MAIN_DEFCONFIG
 # zram: offer zstd (lib/zstd already linked via F2FS_FS_ZSTD); lz4 stays default
