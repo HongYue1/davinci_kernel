@@ -51,8 +51,16 @@ apply_patches "$SSR_PATCH3"
 apply_patches "$SSR_PATCH4"
 
 # Scheduler, memory and GPU feature ports
-echo "-- Applying BORE scheduler patch..."
-apply_patches "scripts/goodies/patches/bore/$ROM_IMPORT.patch"
+# BORE_VARIANT: hybrid (default, in-repo port) or 510 (BORE 5.1.0 semantics:
+# burst score lowers the load weight like nice, vruntime is not rescaled)
+BORE_VARIANT="${BORE_VARIANT:-hybrid}"
+case "$BORE_VARIANT" in
+    hybrid) BORE_DIR="scripts/goodies/patches/bore" ;;
+    510)    BORE_DIR="scripts/goodies/patches/bore510" ;;
+    *)      echo "Fatal: unknown BORE_VARIANT=$BORE_VARIANT (hybrid|510)"; exit 1 ;;
+esac
+echo "-- Applying BORE scheduler patch ($BORE_VARIANT)..."
+apply_patches "$BORE_DIR/$ROM_IMPORT.patch"
 
 if [ "$ROM_IMPORT" != "pixelos" ] && [ "$ROM_IMPORT" != "derpfest" ]; then
     # PixelOS and DerpFest already ship their own MGLRU backport
@@ -135,6 +143,8 @@ echo "CONFIG_SCHED_BORE=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_LRU_GEN=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_LRU_GEN_ENABLED=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_RCU_BOOST=y" >> $MAIN_DEFCONFIG
+# No WALT: schedutil follows PELT, 16ms half-life ramps 2x faster (PixelOS default)
+echo "CONFIG_PELT_UTIL_HALFLIFE_16=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_NETFILTER_XT_TARGET_HL=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_USB_CONFIGFS_F_HID=y" >> $MAIN_DEFCONFIG
 
