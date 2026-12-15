@@ -55,15 +55,15 @@ else
         awk '
         /disksize = memparse\(buf, NULL\);/ {
             in_disksize = 1
-            print "#ifndef CONFIG_ZRAM_SIZE_OVERRIDE"
             print
             next
         }
         /return -EINVAL;/ && in_disksize && !done {
+            # Keep the parse + -EINVAL check, then override a valid size.
             print
-            print "#else"
+            print "#ifdef CONFIG_ZRAM_SIZE_OVERRIDE"
             print "\tdisksize = (u64)(1ULL << 30) * CONFIG_ZRAM_SIZE_OVERRIDE;"
-            print "\tpr_info(\"zram: overriding disksize to %llu bytes\\n\", disksize);"
+            print "\tpr_info(\"overriding disksize to %llu bytes\\n\", disksize);"
             print "#endif"
             done = 1
             in_disksize = 0
@@ -91,9 +91,19 @@ EOF
 fi
 echo "CONFIG_ZRAM_SIZE_OVERRIDE=3" >> $MAIN_DEFCONFIG
 
-# Swappiness
-echo "-- Reducing vm swappiness to 30..."
-sed -i 's/^int vm_swappiness = [0-9]*;/int vm_swappiness = 30;/' mm/vmscan.c
+# Swap readahead off (page-cluster 0): with zram every extra page read
+# ahead is a decompression nobody asked for. The LOS/crDroid MGLRU patches
+# already set it; PixelOS/DerpFest (own MGLRU) keep 2/3 from swap_setup().
+echo "-- Setting swap page_cluster to 0..."
+sed -i -E 's/^([[:space:]]+)page_cluster = [1-9];/\1page_cluster = 0;/' mm/swap.c
+if grep -qE 'page_cluster = [1-9]' mm/swap.c || ! grep -q 'page_cluster = 0;' mm/swap.c; then
+    echo "Fatal: Failed to set page_cluster in mm/swap.c"
+    exit 1
+fi
+
+# Swappiness: left to the ROM. Its init writes vm.swappiness after boot
+# (LineageOS sm6150-common init.target.rc: 60), so a kernel default here
+# never survives boot, and 30 would fight MGLRU's own default of 100.
 
 # Suppress overlayfs log spam
 echo "-- Suppressing overlayfs log spam..."
