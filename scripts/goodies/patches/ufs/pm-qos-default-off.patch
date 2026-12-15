@@ -1,0 +1,27 @@
+Subject: [PATCH] scsi: ufs-qcom: turn the PM QoS vote off by default
+
+Every UFS request voted a 67 us CPU_DMA_LATENCY on all CPUs of the
+submitting cluster and kept it for 10 ms after the last request, which
+allows WFI only. On this phone, 4k QD1 read latency is the same with the
+vote off (p99 276-301 us either way), while the big cores reach deep idle
+88% of the time during writes instead of 24%. PixelOS and crDroid ship
+without it. Start disabled; 'echo 1 > .../pm_qos_enable' brings it back.
+Applies on top of pm-qos-sysfs.patch.
+
+---
+--- a/drivers/scsi/ufs/ufs-qcom.c
++++ b/drivers/scsi/ufs/ufs-qcom.c
+@@ -1900,7 +1900,12 @@
+ 	if (device_create_file(host->hba->dev, attr))
+ 		dev_dbg(host->hba->dev, "Failed to create sysfs for pm_qos enable\n");
+ 
+-	host->pm_qos.is_enabled = true;
++	/*
++	 * Off by default: the per-request vote kept every CPU of the submitting
++	 * cluster in WFI during I/O and for 10 ms after it, without a measurable
++	 * latency gain. Writing 1 to pm_qos_enable restores the vote.
++	 */
++	host->pm_qos.is_enabled = false;
+ 
+ 	return 0;
+ 
