@@ -2,9 +2,11 @@
 # check_config.sh: after olddefconfig, compare every option the build scripts
 # asked for (lines they added to the defconfig and fragments, plus
 # scripts/config-expect.txt) with the final out/.config.
-#   REQUIRED options that did not stick fail the build.
-#   Others are reported as warnings (Kconfig dropped them: a missing
-#   dependency, a choice conflict, or an option that does not exist).
+#   Any option that did not stick fails the build (CONFIG_CHECK_STRICT=1,
+#   the default), unless config-expect.txt has an IGNORE line for it (all
+#   ROMs, or the ROMs listed). CONFIG_CHECK_STRICT=0 turns failures into
+#   warnings, except REQUIRED options, which always fail.
+#   Options no Kconfig of the tree defines are notes only.
 # Usage: scripts/check_config.sh <defconfig> <out/.config>   (from the kernel root)
 
 set -u
@@ -25,12 +27,18 @@ fi
 # Extra expectations and the REQUIRED/IGNORE lists.
 required=" "
 ignored=" "
+STRICT="${CONFIG_CHECK_STRICT:-1}"
+ROM="${ROM_IMPORT:-}"
 if [ -f "$EXPECT" ]; then
     while read -r kind line; do
         case "$kind" in
             REQUIRED) echo "$line" >> "$requests"; required+="${line%%=*} " ;;
             WANTED)   echo "$line" >> "$requests" ;;
-            IGNORE)   ignored+="${line} " ;;
+            IGNORE)   # IGNORE CONFIG_X [rom,rom]  # reason
+                      set -- $line
+                      if [ -z "${2:-}" ] || [ "${2#\#}" != "$2" ] || [[ ",$2," == *",$ROM,"* ]]; then
+                          ignored+="$1 "
+                      fi ;;
         esac
     done < <(grep -vE '^[[:space:]]*(#|$)' "$EXPECT")
 fi
@@ -65,8 +73,8 @@ for opt in $(printf '%s\n' "${!want[@]}" | sort); do
     fi
     echo "$msg" >> "$REPORT"
     bad=$((bad + 1))
-    if [[ "$required" == *" $opt "* ]]; then
-        echo "-- Config REQUIRED option missing: $msg"
+    if [[ "$required" == *" $opt "* ]] || [ "$STRICT" = "1" ]; then
+        echo "-- Config option did not stick: $msg"
         [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error::config $msg"
         fail=1
     else
