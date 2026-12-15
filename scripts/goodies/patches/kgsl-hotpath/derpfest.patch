@@ -1,0 +1,771 @@
+diff --git a/drivers/gpu/msm/adreno.c b/drivers/gpu/msm/adreno.c
+index 5684b8555..bff27b3fa 100644
+--- a/drivers/gpu/msm/adreno.c
++++ b/drivers/gpu/msm/adreno.c
+@@ -3490,7 +3490,11 @@ int adreno_gmu_fenced_write(struct adreno_device *adreno_dev,
+ 		if (!(status & fence_mask))
+ 			return 0;
+ 		/* Wait a small amount of time before trying again */
+-		udelay(GMU_CORE_WAKEUP_DELAY_US);
++		if (in_atomic())
++			udelay(GMU_CORE_WAKEUP_DELAY_US);
++		else
++			usleep_range(GMU_CORE_WAKEUP_DELAY_US,
++				     3 * GMU_CORE_WAKEUP_DELAY_US);
+ 
+ 		/* Try to write the fenced register again */
+ 		adreno_writereg(adreno_dev, offset, val);
+diff --git a/drivers/gpu/msm/adreno_a6xx_preempt.c b/drivers/gpu/msm/adreno_a6xx_preempt.c
+index a82c6397e..59cb54928 100644
+--- a/drivers/gpu/msm/adreno_a6xx_preempt.c
++++ b/drivers/gpu/msm/adreno_a6xx_preempt.c
+@@ -36,6 +36,8 @@ static void _update_wptr(struct adreno_device *adreno_dev, bool reset_timer)
+ {
+ 	struct adreno_ringbuffer *rb = adreno_dev->cur_rb;
+ 	unsigned long flags;
++	bool write = false;
++	unsigned int val;
+ 	int ret = 0;
+ 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+ 
+@@ -47,29 +49,8 @@ static void _update_wptr(struct adreno_device *adreno_dev, bool reset_timer)
+ 		 * dispatcher context. Do it now.
+ 		 */
+ 		if (rb->skip_inline_wptr) {
+-			/*
+-			 * There could be a situation where GPU comes out of
+-			 * ifpc after a fenced write transaction but before
+-			 * reading AHB_FENCE_STATUS from KMD, it goes back to
+-			 * ifpc due to inactivity (kernel scheduler plays a
+-			 * role here). Thus, the GPU could technically be
+-			 * re-collapsed between subsequent register writes
+-			 * leading to a prolonged preemption sequence. The
+-			 * keepalive bit prevents any further power collapse
+-			 * while it is set.
+-			 */
+-			if (gmu_core_isenabled(device))
+-				gmu_core_regrmw(device, A6XX_GMU_AO_SPARE_CNTL,
+-					0x0, 0x2);
+-
+-			ret = adreno_gmu_fenced_write(adreno_dev,
+-				ADRENO_REG_CP_RB_WPTR, rb->wptr,
+-				FENCE_STATUS_WRITEDROPPED0_MASK);
+-
+-			/* Clear the keep alive */
+-			if (gmu_core_isenabled(device))
+-				gmu_core_regrmw(device, A6XX_GMU_AO_SPARE_CNTL,
+-					0x2, 0x0);
++			write = true;
++			val = rb->wptr;
+ 
+ 			reset_timer = true;
+ 			rb->skip_inline_wptr = false;
+@@ -91,6 +72,30 @@ static void _update_wptr(struct adreno_device *adreno_dev, bool reset_timer)
+ 
+ 	spin_unlock_irqrestore(&rb->preempt_lock, flags);
+ 
++	if (write) {
++		bool gmu_core_enabled = gmu_core_isenabled(device);
++
++		/*
++		 * There could be a situation where GPU comes out of ifpc after
++		 * a fenced write but before reading AHB_FENCE_STATUS from KMD,
++		 * it goes back to ifpc due to inactivity (kernel scheduler
++		 * plays a role here). Thus, the GPU could technically be
++		 * re-collapsed between subsequent register writes leading to a
++		 * prolonged preemption sequence. The keepalive bit prevents any
++		 * further power collapse while it is set.
++		 */
++		if (gmu_core_enabled)
++			gmu_core_regrmw(device, A6XX_GMU_AO_SPARE_CNTL, 0, 2);
++
++		ret = adreno_gmu_fenced_write(adreno_dev, ADRENO_REG_CP_RB_WPTR,
++					      val,
++					      FENCE_STATUS_WRITEDROPPED0_MASK);
++
++		/* Clear the keep alive */
++		if (gmu_core_enabled)
++			gmu_core_regrmw(device, A6XX_GMU_AO_SPARE_CNTL, 2, 0);
++	}
++
+ 	if (in_interrupt() == 0) {
+ 		/* If WPTR update fails, set the fault and trigger recovery */
+ 		if (ret) {
+diff --git a/drivers/gpu/msm/adreno_debugfs.c b/drivers/gpu/msm/adreno_debugfs.c
+index 420078b9f..d97889365 100644
+--- a/drivers/gpu/msm/adreno_debugfs.c
++++ b/drivers/gpu/msm/adreno_debugfs.c
+@@ -131,11 +131,6 @@ static void sync_event_print(struct seq_file *s,
+ 		break;
+ 	}
+ 	case KGSL_CMD_SYNCPOINT_TYPE_FENCE: {
+-		int i;
+-
+-		for (i = 0; i < sync_event->info.num_fences; i++)
+-			seq_printf(s, "sync: %s",
+-				sync_event->info.fences[i].name);
+ 		break;
+ 	}
+ 	default:
+diff --git a/drivers/gpu/msm/adreno_dispatch.c b/drivers/gpu/msm/adreno_dispatch.c
+index 58e645160..5ae34e098 100644
+--- a/drivers/gpu/msm/adreno_dispatch.c
++++ b/drivers/gpu/msm/adreno_dispatch.c
+@@ -536,12 +536,8 @@ static int sendcmd(struct adreno_device *adreno_dev,
+ 	struct kgsl_drawobj *drawobj = DRAWOBJ(cmdobj);
+ 	struct adreno_gpudev *gpudev = ADRENO_GPU_DEVICE(adreno_dev);
+ 	struct adreno_dispatcher *dispatcher = &adreno_dev->dispatcher;
+-	struct adreno_context *drawctxt = ADRENO_CONTEXT(drawobj->context);
+ 	struct adreno_dispatcher_drawqueue *dispatch_q =
+ 				ADRENO_DRAWOBJ_DISPATCH_DRAWQUEUE(drawobj);
+-	struct adreno_submit_time time;
+-	uint64_t secs = 0;
+-	unsigned long nsecs = 0;
+ 	int ret;
+ 
+ 	mutex_lock(&device->mutex);
+@@ -550,8 +546,6 @@ static int sendcmd(struct adreno_device *adreno_dev,
+ 		return -EBUSY;
+ 	}
+ 
+-	memset(&time, 0x0, sizeof(time));
+-
+ 	dispatcher->inflight++;
+ 	dispatch_q->inflight++;
+ 
+@@ -577,7 +571,7 @@ static int sendcmd(struct adreno_device *adreno_dev,
+ 			ADRENO_DRAWOBJ_PROFILE_COUNT;
+ 	}
+ 
+-	ret = adreno_ringbuffer_submitcmd(adreno_dev, cmdobj, &time);
++	ret = adreno_ringbuffer_submitcmd(adreno_dev, cmdobj, NULL);
+ 
+ 	/*
+ 	 * On the first command, if the submission was successful, then read the
+@@ -637,9 +631,6 @@ static int sendcmd(struct adreno_device *adreno_dev,
+ 		return ret;
+ 	}
+ 
+-	secs = time.ktime;
+-	nsecs = do_div(secs, 1000000000);
+-
+ 	/*
+ 	 * For the first submission in any given command queue update the
+ 	 * expected expire time - this won't actually be used / updated until
+@@ -651,14 +642,8 @@ static int sendcmd(struct adreno_device *adreno_dev,
+ 		dispatch_q->expires = jiffies +
+ 			msecs_to_jiffies(adreno_drawobj_timeout);
+ 
+-	trace_adreno_cmdbatch_submitted(drawobj, (int) dispatcher->inflight,
+-		time.ticks, (unsigned long) secs, nsecs / 1000, drawctxt->rb,
+-		adreno_get_rptr(drawctxt->rb));
+-
+ 	mutex_unlock(&device->mutex);
+ 
+-	cmdobj->submit_ticks = time.ticks;
+-
+ 	dispatch_q->cmd_q[dispatch_q->tail] = cmdobj;
+ 	dispatch_q->tail = (dispatch_q->tail + 1) %
+ 		ADRENO_DISPATCH_DRAWQUEUE_SIZE;
+@@ -2362,12 +2347,6 @@ static void retire_cmdobj(struct adreno_device *adreno_dev,
+ 			ADRENO_DRAWOBJ_RB(drawobj),
+ 			adreno_get_rptr(drawctxt->rb), cmdobj->fault_recovery);
+ 
+-	drawctxt->submit_retire_ticks[drawctxt->ticks_index] =
+-		end - cmdobj->submit_ticks;
+-
+-	drawctxt->ticks_index = (drawctxt->ticks_index + 1) %
+-		SUBMIT_RETIRE_TICKS_SIZE;
+-
+ 	kgsl_drawobj_destroy(drawobj);
+ }
+ 
+diff --git a/drivers/gpu/msm/adreno_drawctxt.c b/drivers/gpu/msm/adreno_drawctxt.c
+index 70f42d420..83a5d98d9 100644
+--- a/drivers/gpu/msm/adreno_drawctxt.c
++++ b/drivers/gpu/msm/adreno_drawctxt.c
+@@ -53,8 +53,6 @@ void adreno_drawctxt_dump(struct kgsl_device *device,
+ {
+ 	unsigned int queue, start, retire;
+ 	struct adreno_context *drawctxt = ADRENO_CONTEXT(context);
+-	int index, pos;
+-	char buf[120];
+ 
+ 	kgsl_readtimestamp(device, context, KGSL_TIMESTAMP_QUEUED, &queue);
+ 	kgsl_readtimestamp(device, context, KGSL_TIMESTAMP_CONSUMED, &start);
+@@ -115,25 +113,6 @@ void adreno_drawctxt_dump(struct kgsl_device *device,
+ 	}
+ 
+ stats:
+-	memset(buf, 0, sizeof(buf));
+-
+-	pos = 0;
+-
+-	for (index = 0; index < SUBMIT_RETIRE_TICKS_SIZE; index++) {
+-		uint64_t msecs;
+-		unsigned int usecs;
+-
+-		if (!drawctxt->submit_retire_ticks[index])
+-			continue;
+-		msecs = drawctxt->submit_retire_ticks[index] * 10;
+-		usecs = do_div(msecs, 192);
+-		usecs = do_div(msecs, 1000);
+-		pos += snprintf(buf + pos, sizeof(buf) - pos, "%u.%0u ",
+-			(unsigned int)msecs, usecs);
+-	}
+-	dev_err(device->dev, "  context[%u]: submit times: %s\n",
+-		context->id, buf);
+-
+ 	spin_unlock_bh(&drawctxt->lock);
+ }
+ 
+diff --git a/drivers/gpu/msm/adreno_drawctxt.h b/drivers/gpu/msm/adreno_drawctxt.h
+index fec7a803c..d3b55d728 100644
+--- a/drivers/gpu/msm/adreno_drawctxt.h
++++ b/drivers/gpu/msm/adreno_drawctxt.h
+@@ -19,7 +19,6 @@ struct adreno_context_type {
+ };
+ 
+ #define ADRENO_CONTEXT_DRAWQUEUE_SIZE 128
+-#define SUBMIT_RETIRE_TICKS_SIZE 7
+ 
+ struct kgsl_device;
+ struct adreno_device;
+@@ -47,10 +46,6 @@ struct kgsl_context;
+  * @queued_timestamp: The last timestamp that was queued on this context
+  * @rb: The ringbuffer in which this context submits commands.
+  * @submitted_timestamp: The last timestamp that was submitted for this context
+- * @submit_retire_ticks: Array to hold command obj execution times from submit
+- *                       to retire
+- * @ticks_index: The index into submit_retire_ticks[] where the new delta will
+- *		 be written.
+  * @active_node: Linkage for nodes in active_list
+  * @active_time: Time when this context last seen
+  */
+@@ -77,8 +72,6 @@ struct adreno_context {
+ 	unsigned int queued_timestamp;
+ 	struct adreno_ringbuffer *rb;
+ 	unsigned int submitted_timestamp;
+-	uint64_t submit_retire_ticks[SUBMIT_RETIRE_TICKS_SIZE];
+-	int ticks_index;
+ 
+ 	struct list_head active_node;
+ 	unsigned long active_time;
+diff --git a/drivers/gpu/msm/adreno_ringbuffer.c b/drivers/gpu/msm/adreno_ringbuffer.c
+index 42323dfad..d45bb9022 100644
+--- a/drivers/gpu/msm/adreno_ringbuffer.c
++++ b/drivers/gpu/msm/adreno_ringbuffer.c
+@@ -93,6 +93,8 @@ static void adreno_ringbuffer_wptr(struct adreno_device *adreno_dev,
+ {
+ 	struct adreno_gpudev *gpudev = ADRENO_GPU_DEVICE(adreno_dev);
+ 	unsigned long flags;
++	bool write = false;
++	unsigned int val;
+ 	int ret = 0;
+ 
+ 	spin_lock_irqsave(&rb->preempt_lock, flags);
+@@ -105,28 +107,9 @@ static void adreno_ringbuffer_wptr(struct adreno_device *adreno_dev,
+ 			 */
+ 			kgsl_pwrscale_busy(KGSL_DEVICE(adreno_dev));
+ 
+-			/*
+-			 * There could be a situation where GPU comes out of
+-			 * ifpc after a fenced write transaction but before
+-			 * reading AHB_FENCE_STATUS from KMD, it goes back to
+-			 * ifpc due to inactivity (kernel scheduler plays a
+-			 * role here). Put a keep alive vote to avoid such
+-			 * unlikely scenario.
+-			 */
+-			if (gpudev->gpu_keepalive)
+-				gpudev->gpu_keepalive(adreno_dev, true);
+-
+-			/*
+-			 * Ensure the write posted after a possible
+-			 * GMU wakeup (write could have dropped during wakeup)
+-			 */
+-			ret = adreno_gmu_fenced_write(adreno_dev,
+-				ADRENO_REG_CP_RB_WPTR, rb->_wptr,
+-				FENCE_STATUS_WRITEDROPPED0_MASK);
++			write = true;
++			val = rb->_wptr;
+ 			rb->skip_inline_wptr = false;
+-			if (gpudev->gpu_keepalive)
+-				gpudev->gpu_keepalive(adreno_dev, false);
+-
+ 		}
+ 	} else {
+ 		/*
+@@ -141,6 +124,29 @@ static void adreno_ringbuffer_wptr(struct adreno_device *adreno_dev,
+ 	rb->wptr = rb->_wptr;
+ 	spin_unlock_irqrestore(&rb->preempt_lock, flags);
+ 
++	/*
++	 * Ensure the write posted after a possible GMU wakeup (write could have
++	 * dropped during wakeup)
++	 */
++	if (write) {
++		/*
++		 * There could be a situation where GPU comes out of ifpc after
++		 * a fenced write but before reading AHB_FENCE_STATUS from KMD,
++		 * it goes back to ifpc due to inactivity (kernel scheduler
++		 * plays a role here). Put a keep alive vote to avoid such an
++		 * unlikely scenario.
++		 */
++		if (gpudev->gpu_keepalive)
++			gpudev->gpu_keepalive(adreno_dev, true);
++
++		ret = adreno_gmu_fenced_write(adreno_dev, ADRENO_REG_CP_RB_WPTR,
++					      val,
++					      FENCE_STATUS_WRITEDROPPED0_MASK);
++
++		if (gpudev->gpu_keepalive)
++			gpudev->gpu_keepalive(adreno_dev, false);
++	}
++
+ 	if (ret) {
+ 		/* If WPTR update fails, set the fault and trigger recovery */
+ 		adreno_set_gpu_fault(adreno_dev, ADRENO_GMU_FAULT);
+@@ -976,6 +982,7 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
+ 	struct kgsl_memobj_node *ib;
+ 	unsigned int numibs = 0;
+ 	unsigned int *link;
++	unsigned int link_onstack[SZ_256] __aligned(sizeof(long));
+ 	unsigned int *cmds;
+ 	struct kgsl_context *context;
+ 	struct adreno_context *drawctxt;
+@@ -1110,10 +1117,14 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
+ 	if (gpudev->ccu_invalidate)
+ 		dwords += 4;
+ 
+-	link = kcalloc(dwords, sizeof(unsigned int), GFP_KERNEL);
+-	if (!link) {
+-		ret = -ENOMEM;
+-		goto done;
++	if (dwords <= ARRAY_SIZE(link_onstack)) {
++		link = link_onstack;
++	} else {
++		link = kcalloc(dwords, sizeof(unsigned int), GFP_KERNEL);
++		if (!link) {
++			ret = -ENOMEM;
++			goto done;
++		}
+ 	}
+ 
+ 	cmds = link;
+@@ -1241,7 +1252,8 @@ int adreno_ringbuffer_submitcmd(struct adreno_device *adreno_dev,
+ 	trace_kgsl_issueibcmds(device, context->id, numibs, drawobj->timestamp,
+ 			drawobj->flags, ret, drawctxt->type);
+ 
+-	kfree(link);
++	if (link != link_onstack)
++		kfree(link);
+ 	return ret;
+ }
+ 
+diff --git a/drivers/gpu/msm/adreno_trace.h b/drivers/gpu/msm/adreno_trace.h
+index 692698d2a..1c93c494a 100644
+--- a/drivers/gpu/msm/adreno_trace.h
++++ b/drivers/gpu/msm/adreno_trace.h
+@@ -52,51 +52,6 @@ TRACE_EVENT(adreno_cmdbatch_queued,
+ 	)
+ );
+ 
+-TRACE_EVENT(adreno_cmdbatch_submitted,
+-	TP_PROTO(struct kgsl_drawobj *drawobj, int inflight, uint64_t ticks,
+-		unsigned long secs, unsigned long usecs,
+-		struct adreno_ringbuffer *rb, unsigned int rptr),
+-	TP_ARGS(drawobj, inflight, ticks, secs, usecs, rb, rptr),
+-	TP_STRUCT__entry(
+-		__field(unsigned int, id)
+-		__field(unsigned int, timestamp)
+-		__field(int, inflight)
+-		__field(unsigned int, flags)
+-		__field(uint64_t, ticks)
+-		__field(unsigned long, secs)
+-		__field(unsigned long, usecs)
+-		__field(int, prio)
+-		__field(int, rb_id)
+-		__field(unsigned int, rptr)
+-		__field(unsigned int, wptr)
+-		__field(int, q_inflight)
+-	),
+-	TP_fast_assign(
+-		__entry->id = drawobj->context->id;
+-		__entry->timestamp = drawobj->timestamp;
+-		__entry->inflight = inflight;
+-		__entry->flags = drawobj->flags;
+-		__entry->ticks = ticks;
+-		__entry->secs = secs;
+-		__entry->usecs = usecs;
+-		__entry->prio = drawobj->context->priority;
+-		__entry->rb_id = rb->id;
+-		__entry->rptr = rptr;
+-		__entry->wptr = rb->wptr;
+-		__entry->q_inflight = rb->dispatch_q.inflight;
+-	),
+-	TP_printk(
+-		"ctx=%u ctx_prio=%d ts=%u inflight=%d flags=%s ticks=%lld time=%lu.%0lu rb_id=%d r/w=%x/%x, q_inflight=%d",
+-			__entry->id, __entry->prio, __entry->timestamp,
+-			__entry->inflight,
+-			__entry->flags ? __print_flags(__entry->flags, "|",
+-				KGSL_DRAWOBJ_FLAGS) : "none",
+-			__entry->ticks, __entry->secs, __entry->usecs,
+-			__entry->rb_id, __entry->rptr, __entry->wptr,
+-			__entry->q_inflight
+-	)
+-);
+-
+ TRACE_EVENT(adreno_cmdbatch_retired,
+ 	TP_PROTO(struct kgsl_drawobj *drawobj, int inflight,
+ 		uint64_t start, uint64_t retire,
+diff --git a/drivers/gpu/msm/kgsl.c b/drivers/gpu/msm/kgsl.c
+index 4246c7ce1..3597fcd95 100644
+--- a/drivers/gpu/msm/kgsl.c
++++ b/drivers/gpu/msm/kgsl.c
+@@ -2226,7 +2226,7 @@ static long gpuobj_free_on_fence(struct kgsl_device_private *dev_priv,
+ 	}
+ 
+ 	handle = kgsl_sync_fence_async_wait(event.fd,
+-		gpuobj_free_fence_func, entry, NULL);
++		gpuobj_free_fence_func, entry);
+ 
+ 	if (IS_ERR(handle)) {
+ 		kgsl_mem_entry_unset_pend(entry);
+diff --git a/drivers/gpu/msm/kgsl_drawobj.c b/drivers/gpu/msm/kgsl_drawobj.c
+index 5a0294c79..89f59fcf5 100644
+--- a/drivers/gpu/msm/kgsl_drawobj.c
++++ b/drivers/gpu/msm/kgsl_drawobj.c
+@@ -43,18 +43,6 @@
+ static struct kmem_cache *memobjs_cache;
+ static struct kmem_cache *sparseobjs_cache;
+ 
+-static void free_fence_names(struct kgsl_drawobj_sync *syncobj)
+-{
+-	unsigned int i;
+-
+-	for (i = 0; i < syncobj->numsyncs; i++) {
+-		struct kgsl_drawobj_sync_event *event = &syncobj->synclist[i];
+-
+-		if (event->type == KGSL_CMD_SYNCPOINT_TYPE_FENCE)
+-			kfree(event->info.fences);
+-	}
+-}
+-
+ void kgsl_drawobj_destroy_object(struct kref *kref)
+ {
+ 	struct kgsl_drawobj *drawobj = container_of(kref,
+@@ -66,7 +54,6 @@ void kgsl_drawobj_destroy_object(struct kref *kref)
+ 	switch (drawobj->type) {
+ 	case SYNCOBJ_TYPE:
+ 		syncobj = SYNCOBJ(drawobj);
+-		free_fence_names(syncobj);
+ 		kfree(syncobj->synclist);
+ 		kfree(syncobj);
+ 		break;
+@@ -107,12 +94,6 @@ void kgsl_dump_syncpoints(struct kgsl_device *device,
+ 			break;
+ 		}
+ 		case KGSL_CMD_SYNCPOINT_TYPE_FENCE: {
+-			int j;
+-			struct event_fence_info *info = &event->info;
+-
+-			for (j = 0; j < info->num_fences; j++)
+-				dev_err(device->dev, "[%d]  fence: %s\n",
+-					i, info->fences[j].name);
+ 			break;
+ 		}
+ 		}
+@@ -164,12 +145,6 @@ static void syncobj_timer(unsigned long data)
+ 				i, event->context->id, event->timestamp);
+ 			break;
+ 		case KGSL_CMD_SYNCPOINT_TYPE_FENCE: {
+-			int j;
+-			struct event_fence_info *info = &event->info;
+-
+-			for (j = 0; j < info->num_fences; j++)
+-				dev_err(device->dev, "       [%u] FENCE %s\n",
+-					i, info->fences[j].name);
+ 			break;
+ 		}
+ 		}
+@@ -355,11 +330,6 @@ EXPORT_SYMBOL(kgsl_drawobj_destroy);
+ static bool drawobj_sync_fence_func(void *priv)
+ {
+ 	struct kgsl_drawobj_sync_event *event = priv;
+-	int i;
+-
+-	for (i = 0; i < event->info.num_fences; i++)
+-		trace_syncpoint_fence_expire(event->syncobj,
+-			event->info.fences[i].name);
+ 
+ 	/*
+ 	 * Only call kgsl_drawobj_put() if it's not marked for cancellation
+@@ -385,7 +355,7 @@ static int drawobj_add_sync_fence(struct kgsl_device *device,
+ 	struct kgsl_cmd_syncpoint_fence *sync = priv;
+ 	struct kgsl_drawobj *drawobj = DRAWOBJ(syncobj);
+ 	struct kgsl_drawobj_sync_event *event;
+-	unsigned int id, i;
++	unsigned int id;
+ 
+ 	kref_get(&drawobj->refcount);
+ 
+@@ -402,8 +372,7 @@ static int drawobj_add_sync_fence(struct kgsl_device *device,
+ 	set_bit(event->id, &syncobj->pending);
+ 
+ 	event->handle = kgsl_sync_fence_async_wait(sync->fd,
+-				drawobj_sync_fence_func, event,
+-				&event->info);
++				drawobj_sync_fence_func, event);
+ 
+ 	if (IS_ERR_OR_NULL(event->handle)) {
+ 		int ret = PTR_ERR(event->handle);
+@@ -423,9 +392,6 @@ static int drawobj_add_sync_fence(struct kgsl_device *device,
+ 		return ret;
+ 	}
+ 
+-	for (i = 0; i < event->info.num_fences; i++)
+-		trace_syncpoint_fence(syncobj, event->info.fences[i].name);
+-
+ 	return 0;
+ }
+ 
+@@ -517,8 +483,12 @@ int kgsl_drawobj_sync_add_sync(struct kgsl_device *device,
+ 	struct kgsl_drawobj_sync *syncobj,
+ 	struct kgsl_cmd_syncpoint *sync)
+ {
++	union {
++		struct kgsl_cmd_syncpoint_timestamp sync_timestamp;
++		struct kgsl_cmd_syncpoint_fence sync_fence;
++	} data;
+ 	void *priv;
+-	int ret, psize;
++	int psize;
+ 	struct kgsl_drawobj *drawobj = DRAWOBJ(syncobj);
+ 	int (*func)(struct kgsl_device *device,
+ 			struct kgsl_drawobj_sync *syncobj,
+@@ -528,10 +498,12 @@ int kgsl_drawobj_sync_add_sync(struct kgsl_device *device,
+ 	case KGSL_CMD_SYNCPOINT_TYPE_TIMESTAMP:
+ 		psize = sizeof(struct kgsl_cmd_syncpoint_timestamp);
+ 		func = drawobj_add_sync_timestamp;
++		priv = &data.sync_timestamp;
+ 		break;
+ 	case KGSL_CMD_SYNCPOINT_TYPE_FENCE:
+ 		psize = sizeof(struct kgsl_cmd_syncpoint_fence);
+ 		func = drawobj_add_sync_fence;
++		priv = &data.sync_fence;
+ 		break;
+ 	default:
+ 		KGSL_DRV_ERR(device,
+@@ -547,19 +519,10 @@ int kgsl_drawobj_sync_add_sync(struct kgsl_device *device,
+ 		return -EINVAL;
+ 	}
+ 
+-	priv = kzalloc(sync->size, GFP_KERNEL);
+-	if (priv == NULL)
+-		return -ENOMEM;
+-
+-	if (copy_from_user(priv, sync->priv, sync->size)) {
+-		kfree(priv);
++	if (copy_from_user(priv, sync->priv, sync->size))
+ 		return -EFAULT;
+-	}
+ 
+-	ret = func(device, syncobj, priv);
+-	kfree(priv);
+-
+-	return ret;
++	return func(device, syncobj, priv);
+ }
+ 
+ static void add_profiling_buffer(struct kgsl_device *device,
+diff --git a/drivers/gpu/msm/kgsl_drawobj.h b/drivers/gpu/msm/kgsl_drawobj.h
+index bd32f5e50..445930af2 100644
+--- a/drivers/gpu/msm/kgsl_drawobj.h
++++ b/drivers/gpu/msm/kgsl_drawobj.h
+@@ -66,8 +66,6 @@ struct kgsl_drawobj {
+  * for easy access
+  * @profile_index: Index to store the start/stop ticks in the kernel profiling
+  * buffer
+- * @submit_ticks: Variable to hold ticks at the time of
+- *     command obj submit.
+ 
+  */
+ struct kgsl_drawobj_cmd {
+@@ -82,7 +80,6 @@ struct kgsl_drawobj_cmd {
+ 	struct kgsl_mem_entry *profiling_buf_entry;
+ 	uint64_t profiling_buffer_gpuaddr;
+ 	unsigned int profile_index;
+-	uint64_t submit_ticks;
+ };
+ 
+ /**
+@@ -105,17 +102,6 @@ struct kgsl_drawobj_sync {
+ 	unsigned long timeout_jiffies;
+ };
+ 
+-#define KGSL_FENCE_NAME_LEN 74
+-
+-struct fence_info {
+-	char name[KGSL_FENCE_NAME_LEN];
+-};
+-
+-struct event_fence_info {
+-	struct fence_info *fences;
+-	int num_fences;
+-};
+-
+ /**
+  * struct kgsl_drawobj_sync_event
+  * @id: identifer (positiion within the pending bitmap)
+@@ -136,7 +122,6 @@ struct kgsl_drawobj_sync_event {
+ 	unsigned int timestamp;
+ 	struct kgsl_sync_fence_cb *handle;
+ 	struct kgsl_device *device;
+-	struct event_fence_info info;
+ };
+ 
+ /**
+diff --git a/drivers/gpu/msm/kgsl_ioctl.c b/drivers/gpu/msm/kgsl_ioctl.c
+index 1acb31e62..8514fe774 100644
+--- a/drivers/gpu/msm/kgsl_ioctl.c
++++ b/drivers/gpu/msm/kgsl_ioctl.c
+@@ -164,7 +164,8 @@ long kgsl_ioctl_helper(struct file *filep, unsigned int cmd, unsigned long arg,
+ 	return ret;
+ }
+ 
+-long kgsl_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
++static long __kgsl_ioctl(struct file *filep, unsigned int cmd,
++			 unsigned long arg)
+ {
+ 	struct kgsl_device_private *dev_priv = filep->private_data;
+ 	struct kgsl_device *device = dev_priv->device;
+@@ -193,3 +194,24 @@ long kgsl_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
+ 
+ 	return ret;
+ }
++
++long kgsl_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
++{
++	/*
++	 * Optimistically assume the current task won't migrate to another CPU
++	 * and restrict the current CPU to shallow idle states so that it won't
++	 * take too long to finish running the ioctl whenever the ioctl runs a
++	 * command that sleeps, such as for memory allocation.
++	 */
++	struct pm_qos_request req = {
++		.type = PM_QOS_REQ_AFFINE_CORES,
++		.cpus_affine = ATOMIC_INIT(BIT(raw_smp_processor_id()))
++	};
++	long ret;
++
++	pm_qos_add_request(&req, PM_QOS_CPU_DMA_LATENCY, 100);
++	ret = __kgsl_ioctl(filep, cmd, arg);
++	pm_qos_remove_request(&req);
++
++	return ret;
++}
+diff --git a/drivers/gpu/msm/kgsl_sync.c b/drivers/gpu/msm/kgsl_sync.c
+index c353b9121..a9041776c 100644
+--- a/drivers/gpu/msm/kgsl_sync.c
++++ b/drivers/gpu/msm/kgsl_sync.c
+@@ -440,54 +440,8 @@ static void kgsl_sync_fence_callback(struct dma_fence *fence,
+ 	}
+ }
+ 
+-static void kgsl_get_fence_names(struct dma_fence *fence,
+-	struct event_fence_info *info_ptr)
+-{
+-	unsigned int num_fences;
+-	struct dma_fence **fences;
+-	struct dma_fence_array *array;
+-	int i;
+-
+-	if (!info_ptr)
+-		return;
+-
+-	array = to_dma_fence_array(fence);
+-
+-	if (array != NULL) {
+-		num_fences = array->num_fences;
+-		fences = array->fences;
+-	} else {
+-		num_fences = 1;
+-		fences = &fence;
+-	}
+-
+-	info_ptr->fences = kcalloc(num_fences, sizeof(struct fence_info),
+-			GFP_ATOMIC);
+-	if (info_ptr->fences == NULL)
+-		return;
+-
+-	info_ptr->num_fences = num_fences;
+-
+-	for (i = 0; i < num_fences; i++) {
+-		struct dma_fence *f = fences[i];
+-		struct fence_info *fi = &info_ptr->fences[i];
+-		int len;
+-
+-		len =  scnprintf(fi->name, sizeof(fi->name), "%s %s",
+-			f->ops->get_driver_name(f),
+-			f->ops->get_timeline_name(f));
+-
+-		if (f->ops->fence_value_str) {
+-			len += scnprintf(fi->name + len, sizeof(fi->name) - len,
+-				": ");
+-			f->ops->fence_value_str(f, fi->name + len,
+-				sizeof(fi->name) - len);
+-		}
+-	}
+-}
+-
+ struct kgsl_sync_fence_cb *kgsl_sync_fence_async_wait(int fd,
+-	bool (*func)(void *priv), void *priv, struct event_fence_info *info_ptr)
++	bool (*func)(void *priv), void *priv)
+ {
+ 	struct kgsl_sync_fence_cb *kcb;
+ 	struct dma_fence *fence;
+@@ -497,6 +451,11 @@ struct kgsl_sync_fence_cb *kgsl_sync_fence_async_wait(int fd,
+ 	if (fence == NULL)
+ 		return ERR_PTR(-EINVAL);
+ 
++	if (test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &fence->flags)) {
++		dma_fence_put(fence);
++		return NULL;
++	}
++
+ 	/* create the callback */
+ 	kcb = kzalloc(sizeof(*kcb), GFP_ATOMIC);
+ 	if (kcb == NULL) {
+@@ -508,8 +467,6 @@ struct kgsl_sync_fence_cb *kgsl_sync_fence_async_wait(int fd,
+ 	kcb->priv = priv;
+ 	kcb->func = func;
+ 
+-	kgsl_get_fence_names(fence, info_ptr);
+-
+ 	/* if status then error or signaled */
+ 	status = dma_fence_add_callback(fence, &kcb->fence_cb,
+ 				kgsl_sync_fence_callback);
+diff --git a/drivers/gpu/msm/kgsl_sync.h b/drivers/gpu/msm/kgsl_sync.h
+index e970c9451..e8df6c215 100644
+--- a/drivers/gpu/msm/kgsl_sync.h
++++ b/drivers/gpu/msm/kgsl_sync.h
+@@ -92,8 +92,7 @@ void kgsl_sync_timeline_destroy(struct kgsl_context *context);
+ void kgsl_sync_timeline_put(struct kgsl_sync_timeline *ktimeline);
+ 
+ struct kgsl_sync_fence_cb *kgsl_sync_fence_async_wait(int fd,
+-					bool (*func)(void *priv), void *priv,
+-					struct event_fence_info *info_ptr);
++					bool (*func)(void *priv), void *priv);
+ 
+ void kgsl_sync_fence_async_cancel(struct kgsl_sync_fence_cb *kcb);
+ 
+@@ -135,8 +134,7 @@ static inline void kgsl_sync_timeline_put(struct kgsl_sync_timeline *ktimeline)
+ 
+ 
+ static inline struct kgsl_sync_fence_cb *kgsl_sync_fence_async_wait(int fd,
+-					bool (*func)(void *priv), void *priv,
+-					struct event_fence_info *info_ptr)
++					bool (*func)(void *priv), void *priv)
+ {
+ 	return NULL;
+ }
