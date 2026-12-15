@@ -1,0 +1,610 @@
+diff --git a/drivers/gpu/drm/msm/sde/sde_core_irq.c b/drivers/gpu/drm/msm/sde/sde_core_irq.c
+index b082778a4..c250fbb6d 100644
+--- a/drivers/gpu/drm/msm/sde/sde_core_irq.c
++++ b/drivers/gpu/drm/msm/sde/sde_core_irq.c
+@@ -661,15 +661,6 @@ int sde_core_irq_domain_fini(struct sde_kms *sde_kms)
+ 
+ irqreturn_t sde_core_irq(struct sde_kms *sde_kms)
+ {
+-	/*
+-	 * Read interrupt status from all sources. Interrupt status are
+-	 * stored within hw_intr.
+-	 * Function will also clear the interrupt status after reading.
+-	 * Individual interrupt status bit will only get stored if it
+-	 * is enabled.
+-	 */
+-	sde_kms->hw_intr->ops.get_interrupt_statuses(sde_kms->hw_intr);
+-
+ 	/*
+ 	 * Dispatch to HW driver to handle interrupt lookup that is being
+ 	 * fired. When matching interrupt is located, HW driver will call to
+diff --git a/drivers/gpu/drm/msm/sde/sde_crtc.c b/drivers/gpu/drm/msm/sde/sde_crtc.c
+index 39e8d9605..422f22de1 100644
+--- a/drivers/gpu/drm/msm/sde/sde_crtc.c
++++ b/drivers/gpu/drm/msm/sde/sde_crtc.c
+@@ -2058,7 +2058,7 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
+ 	struct drm_plane_state *state;
+ 	struct sde_crtc_state *cstate;
+ 	struct sde_plane_state *pstate = NULL;
+-	struct plane_state *pstates = NULL;
++	struct plane_state pstates[SDE_PSTATES_MAX];
+ 	struct sde_format *format;
+ 	struct sde_hw_ctl *ctl;
+ 	struct sde_hw_mixer *lm;
+@@ -2069,6 +2069,7 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
+ 	int zpos_cnt[SDE_STAGE_MAX + 1] = { 0 };
+ 	int i, rot_id = 0, cnt = 0;
+ 	bool bg_alpha_enable = false;
++	bool is_video_mode;
+ 
+ 	if (!sde_crtc || !crtc->state || !mixer) {
+ 		SDE_ERROR("invalid sde_crtc or mixer\n");
+@@ -2080,16 +2081,14 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
+ 	stage_cfg = &sde_crtc->stage_cfg;
+ 	cstate = to_sde_crtc_state(crtc->state);
+ 
+-	cstate->sbuf_prefill_line = _sde_crtc_calc_inline_prefill(crtc);
++	is_video_mode = sde_encoder_check_curr_mode(sde_crtc->mixers[0].encoder,
++						    MSM_DISPLAY_VIDEO_MODE);
++	if (is_video_mode)
++		cstate->sbuf_prefill_line = _sde_crtc_calc_inline_prefill(crtc);
+ 	sde_crtc->sbuf_rot_id_old = sde_crtc->sbuf_rot_id;
+ 	sde_crtc->sbuf_rot_id = 0x0;
+ 	sde_crtc->sbuf_rot_id_delta = 0x0;
+ 
+-	pstates = kcalloc(SDE_PSTATES_MAX,
+-			sizeof(struct plane_state), GFP_KERNEL);
+-	if (!pstates)
+-		return;
+-
+ 	drm_atomic_crtc_for_each_plane(plane, crtc) {
+ 		state = plane->state;
+ 		if (!state)
+@@ -2104,9 +2103,11 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
+ 		fb = state->fb;
+ 
+ 		/* assume all rotated planes report the same prefill amount */
+-		prefill = sde_plane_rot_get_prefill(plane);
+-		if (prefill)
+-			cstate->sbuf_prefill_line = prefill;
++		if (is_video_mode) {
++			prefill = sde_plane_rot_get_prefill(plane);
++			if (prefill)
++				cstate->sbuf_prefill_line = prefill;
++		}
+ 
+ 		sde_plane_ctl_flush(plane, ctl, true);
+ 		rot_id = sde_plane_get_sbuf_id(plane);
+@@ -2129,7 +2130,7 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
+ 		format = to_sde_format(msm_framebuffer_format(pstate->base.fb));
+ 		if (!format) {
+ 			SDE_ERROR("invalid format\n");
+-			goto end;
++			return;
+ 		}
+ 
+ 		if (pstate->stage == SDE_STAGE_BASE && format->alpha_enable)
+@@ -2195,9 +2196,6 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
+ 	}
+ 
+ 	_sde_crtc_program_lm_output_roi(crtc);
+-
+-end:
+-	kfree(pstates);
+ }
+ 
+ static void _sde_crtc_swap_mixers_for_right_partial_update(
+@@ -4450,8 +4448,6 @@ void sde_crtc_commit_kickoff(struct drm_crtc *crtc,
+ 		if (_sde_crtc_commit_kickoff_rot(crtc, cstate))
+ 			is_error = true;
+ 
+-	sde_vbif_clear_errors(sde_kms);
+-
+ 	if (is_error) {
+ 		_sde_crtc_remove_pipe_flush(crtc);
+ 		_sde_crtc_blend_setup(crtc, old_state, false);
+@@ -5391,7 +5387,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
+ {
+ 	struct drm_device *dev;
+ 	struct sde_crtc *sde_crtc;
+-	struct plane_state *pstates = NULL;
++	struct plane_state pstates[SDE_PSTATES_MAX];
+ 	struct sde_crtc_state *cstate;
+ 	struct sde_kms *kms;
+ 
+@@ -5401,7 +5397,7 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
+ 
+ 	int cnt = 0, rc = 0, mixer_width, i, z_pos, mixer_height;
+ 
+-	struct sde_multirect_plane_states *multirect_plane = NULL;
++	struct sde_multirect_plane_states multirect_plane[SDE_MULTIRECT_PLANE_MAX];
+ 	int multirect_count = 0;
+ 	const struct drm_plane_state *pipe_staged[SSPP_MAX];
+ 	int left_zpos_cnt = 0, right_zpos_cnt = 0;
+@@ -5432,18 +5428,6 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
+ 		goto end;
+ 	}
+ 
+-	pstates = kcalloc(SDE_PSTATES_MAX,
+-			sizeof(struct plane_state), GFP_KERNEL);
+-
+-	multirect_plane = kcalloc(SDE_MULTIRECT_PLANE_MAX,
+-			sizeof(struct sde_multirect_plane_states),
+-			GFP_KERNEL);
+-
+-	if (!pstates || !multirect_plane) {
+-		rc = -ENOMEM;
+-		goto end;
+-	}
+-
+ 	mode = &state->adjusted_mode;
+ 	SDE_DEBUG("%s: check", sde_crtc->name);
+ 
+@@ -5684,8 +5668,6 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
+ 	}
+ 
+ end:
+-	kfree(pstates);
+-	kfree(multirect_plane);
+ 	_sde_crtc_rp_free_unused(&cstate->rp);
+ 	return rc;
+ }
+diff --git a/drivers/gpu/drm/msm/sde/sde_encoder_phys_cmd.c b/drivers/gpu/drm/msm/sde/sde_encoder_phys_cmd.c
+index e3f55f500..27360fbf0 100644
+--- a/drivers/gpu/drm/msm/sde/sde_encoder_phys_cmd.c
++++ b/drivers/gpu/drm/msm/sde/sde_encoder_phys_cmd.c
+@@ -663,9 +663,9 @@ static int _sde_encoder_phys_cmd_poll_write_pointer_started(
+ 	}
+ 
+ 	if (phys_enc->has_intf_te)
+-		ret = hw_intf->ops.get_vsync_info(hw_intf, &info);
++		ret = hw_intf->ops.get_vsync_info(hw_intf, &info, false);
+ 	else
+-		ret = hw_pp->ops.get_vsync_info(hw_pp, &info);
++		ret = hw_pp->ops.get_vsync_info(hw_pp, &info, false);
+ 
+ 	if (ret)
+ 		return ret;
+@@ -714,13 +714,13 @@ static bool _sde_encoder_phys_cmd_is_ongoing_pptx(
+ 		if (!hw_intf || !hw_intf->ops.get_vsync_info)
+ 			return false;
+ 
+-		hw_intf->ops.get_vsync_info(hw_intf, &info);
++		hw_intf->ops.get_vsync_info(hw_intf, &info, true);
+ 	} else {
+ 		hw_pp = phys_enc->hw_pp;
+ 		if (!hw_pp || !hw_pp->ops.get_vsync_info)
+ 			return false;
+ 
+-		hw_pp->ops.get_vsync_info(hw_pp, &info);
++		hw_pp->ops.get_vsync_info(hw_pp, &info, true);
+ 	}
+ 
+ 	SDE_EVT32(DRMID(phys_enc->parent),
+@@ -1173,12 +1173,20 @@ static void sde_encoder_phys_cmd_enable(struct sde_encoder_phys *phys_enc)
+ static bool sde_encoder_phys_cmd_is_autorefresh_enabled(
+ 		struct sde_encoder_phys *phys_enc)
+ {
++	struct sde_encoder_phys_cmd *cmd_enc;
+ 	struct sde_hw_pingpong *hw_pp;
+ 	struct sde_hw_intf *hw_intf;
+ 	struct sde_hw_autorefresh cfg;
+ 	int ret;
+ 
+-	if (!phys_enc || !phys_enc->hw_pp || !phys_enc->hw_intf)
++	if (!phys_enc)
++		return 0;
++
++	cmd_enc = to_sde_encoder_phys_cmd(phys_enc);
++	if (!cmd_enc->autorefresh.cfg.enable)
++		return 0;
++
++	if (!phys_enc->hw_pp || !phys_enc->hw_intf)
+ 		return 0;
+ 
+ 	if (!sde_encoder_phys_cmd_is_master(phys_enc))
+@@ -1271,14 +1279,14 @@ static int sde_encoder_phys_cmd_get_write_line_count(
+ 		if (!hw_intf->ops.get_vsync_info)
+ 			return -EINVAL;
+ 
+-		if (hw_intf->ops.get_vsync_info(hw_intf, &info))
++		if (hw_intf->ops.get_vsync_info(hw_intf, &info, true))
+ 			return -EINVAL;
+ 	} else {
+ 		hw_pp = phys_enc->hw_pp;
+ 		if (!hw_pp->ops.get_vsync_info)
+ 			return -EINVAL;
+ 
+-		if (hw_pp->ops.get_vsync_info(hw_pp, &info))
++		if (hw_pp->ops.get_vsync_info(hw_pp, &info, true))
+ 			return -EINVAL;
+ 	}
+ 
+diff --git a/drivers/gpu/drm/msm/sde/sde_hw_interrupts.c b/drivers/gpu/drm/msm/sde/sde_hw_interrupts.c
+index 0fc778e35..038b1fc53 100644
+--- a/drivers/gpu/drm/msm/sde/sde_hw_interrupts.c
++++ b/drivers/gpu/drm/msm/sde/sde_hw_interrupts.c
+@@ -886,8 +886,6 @@ static void sde_hw_intr_dispatch_irq(struct sde_hw_intr *intr,
+ 	 */
+ 	spin_lock_irqsave(&intr->irq_lock, irq_flags);
+ 	for (reg_idx = 0; reg_idx < intr->sde_irq_size; reg_idx++) {
+-		irq_status = intr->save_irq_status[reg_idx];
+-
+ 		/* get the global offset in 'sde_irq_map' */
+ 		sde_irq_idx = intr->sde_irq_tbl[reg_idx].sde_irq_idx;
+ 		if (sde_irq_idx < 0)
+@@ -904,6 +902,9 @@ static void sde_hw_intr_dispatch_irq(struct sde_hw_intr *intr,
+ 				end_idx > ARRAY_SIZE(sde_irq_map))
+ 			continue;
+ 
++		irq_status = SDE_REG_READ(&intr->hw,
++				intr->sde_irq_tbl[reg_idx].status_off);
++
+ 		/*
+ 		 * Search through matching intr status from irq map.
+ 		 * start_idx and end_idx defined the search range in
+@@ -924,8 +925,9 @@ static void sde_hw_intr_dispatch_irq(struct sde_hw_intr *intr,
+ 				if (cbfunc)
+ 					cbfunc(arg, irq_idx);
+ 				else
+-					intr->ops.clear_intr_status_nolock(
+-							intr, irq_idx);
++					SDE_REG_WRITE(&intr->hw,
++						intr->sde_irq_tbl[reg_idx].clr_off,
++						sde_irq_map[irq_idx].irq_mask);
+ 
+ 				/*
+ 				 * When callback finish, clear the irq_status
+@@ -977,9 +979,6 @@ static int sde_hw_intr_enable_irq(struct sde_hw_intr *intr, int irq_idx)
+ 		/* Enabling interrupts with the new mask */
+ 		SDE_REG_WRITE(&intr->hw, reg->en_off, cache_irq_mask);
+ 
+-		/* ensure register write goes through */
+-		wmb();
+-
+ 		intr->cache_irq_mask[reg_idx] = cache_irq_mask;
+ 	}
+ 	spin_unlock_irqrestore(&intr->irq_lock, irq_flags);
+@@ -1115,40 +1114,6 @@ static int sde_hw_intr_get_interrupt_sources(struct sde_hw_intr *intr,
+ 	return 0;
+ }
+ 
+-static void sde_hw_intr_get_interrupt_statuses(struct sde_hw_intr *intr)
+-{
+-	int i;
+-	u32 enable_mask;
+-	unsigned long irq_flags;
+-
+-	if (!intr)
+-		return;
+-
+-	spin_lock_irqsave(&intr->irq_lock, irq_flags);
+-	for (i = 0; i < intr->sde_irq_size; i++) {
+-		/* Read interrupt status */
+-		intr->save_irq_status[i] = SDE_REG_READ(&intr->hw,
+-				intr->sde_irq_tbl[i].status_off);
+-
+-		/* Read enable mask */
+-		enable_mask = SDE_REG_READ(&intr->hw,
+-				intr->sde_irq_tbl[i].en_off);
+-
+-		/* and clear the interrupt */
+-		if (intr->save_irq_status[i])
+-			SDE_REG_WRITE(&intr->hw, intr->sde_irq_tbl[i].clr_off,
+-					intr->save_irq_status[i]);
+-
+-		/* Finally update IRQ status based on enable mask */
+-		intr->save_irq_status[i] &= enable_mask;
+-	}
+-
+-	/* ensure register writes go through */
+-	wmb();
+-
+-	spin_unlock_irqrestore(&intr->irq_lock, irq_flags);
+-}
+-
+ static void sde_hw_intr_clear_intr_status_force_mask(struct sde_hw_intr *intr,
+ 						 int irq_idx, u32 irq_mask)
+ {
+@@ -1200,12 +1165,20 @@ static void sde_hw_intr_clear_interrupt_status(struct sde_hw_intr *intr,
+ 		int irq_idx)
+ {
+ 	unsigned long irq_flags;
++	int reg_idx;
+ 
+ 	if (!intr)
+ 		return;
+ 
++	reg_idx = sde_irq_map[irq_idx].reg_idx;
++	if (reg_idx < 0 || reg_idx > intr->sde_irq_size) {
++		pr_err("invalid irq reg:%d irq:%d\n", reg_idx, irq_idx);
++		return;
++	}
++
+ 	spin_lock_irqsave(&intr->irq_lock, irq_flags);
+-	sde_hw_intr_clear_intr_status_nolock(intr, irq_idx);
++	SDE_REG_WRITE(&intr->hw, intr->sde_irq_tbl[reg_idx].clr_off,
++			sde_irq_map[irq_idx].irq_mask);
+ 	spin_unlock_irqrestore(&intr->irq_lock, irq_flags);
+ }
+ 
+@@ -1272,9 +1245,6 @@ static u32 sde_hw_intr_get_interrupt_status(struct sde_hw_intr *intr,
+ 		SDE_REG_WRITE(&intr->hw, intr->sde_irq_tbl[reg_idx].clr_off,
+ 				intr_status);
+ 
+-	/* ensure register writes go through */
+-	wmb();
+-
+ 	spin_unlock_irqrestore(&intr->irq_lock, irq_flags);
+ 
+ 	return intr_status;
+@@ -1321,7 +1291,6 @@ static void __setup_intr_ops(struct sde_hw_intr_ops *ops)
+ 	ops->disable_all_irqs = sde_hw_intr_disable_irqs;
+ 	ops->get_valid_interrupts = sde_hw_intr_get_valid_interrupts;
+ 	ops->get_interrupt_sources = sde_hw_intr_get_interrupt_sources;
+-	ops->get_interrupt_statuses = sde_hw_intr_get_interrupt_statuses;
+ 	ops->clear_interrupt_status = sde_hw_intr_clear_interrupt_status;
+ 	ops->clear_intr_status_nolock = sde_hw_intr_clear_intr_status_nolock;
+ 	ops->clear_intr_status_force_mask =
+@@ -1469,7 +1438,6 @@ void sde_hw_intr_destroy(struct sde_hw_intr *intr)
+ 	if (intr) {
+ 		kfree(intr->sde_irq_tbl);
+ 		kfree(intr->cache_irq_mask);
+-		kfree(intr->save_irq_status);
+ 		kfree(intr);
+ 	}
+ }
+@@ -1578,13 +1546,6 @@ struct sde_hw_intr *sde_hw_intr_init(void __iomem *addr,
+ 		goto exit;
+ 	}
+ 
+-	intr->save_irq_status = kcalloc(intr->sde_irq_size, sizeof(u32),
+-			GFP_KERNEL);
+-	if (intr->save_irq_status == NULL) {
+-		ret = -ENOMEM;
+-		goto exit;
+-	}
+-
+ 	spin_lock_init(&intr->irq_lock);
+ 
+ 	return intr;
+@@ -1592,7 +1553,6 @@ struct sde_hw_intr *sde_hw_intr_init(void __iomem *addr,
+ exit:
+ 	kfree(intr->sde_irq_tbl);
+ 	kfree(intr->cache_irq_mask);
+-	kfree(intr->save_irq_status);
+ 	kfree(intr);
+ 	return ERR_PTR(ret);
+ }
+diff --git a/drivers/gpu/drm/msm/sde/sde_hw_interrupts.h b/drivers/gpu/drm/msm/sde/sde_hw_interrupts.h
+index 1d5a8427d..e2de0e33b 100644
+--- a/drivers/gpu/drm/msm/sde/sde_hw_interrupts.h
++++ b/drivers/gpu/drm/msm/sde/sde_hw_interrupts.h
+@@ -188,14 +188,6 @@ struct sde_hw_intr_ops {
+ 			void (*cbfunc)(void *arg, int irq_idx),
+ 			void *arg);
+ 
+-	/**
+-	 * get_interrupt_statuses - Gets and store value from all interrupt
+-	 *                          status registers that are currently fired.
+-	 * @intr:	HW interrupt handle
+-	 */
+-	void (*get_interrupt_statuses)(
+-			struct sde_hw_intr *intr);
+-
+ 	/**
+ 	 * clear_interrupt_status - Clears HW interrupt status based on given
+ 	 *                          lookup IRQ index.
+@@ -292,7 +284,6 @@ struct sde_hw_intr_ops {
+  * @hw:               virtual address mapping
+  * @ops:              function pointer mapping for IRQ handling
+  * @cache_irq_mask:   array of IRQ enable masks reg storage created during init
+- * @save_irq_status:  array of IRQ status reg storage created during init
+  * @irq_idx_tbl_size: total number of irq_idx mapped in the hw_interrupts
+  * @irq_lock:         spinlock for accessing IRQ resources
+  * @sde_irq_size:   total number of elements of the sde_irq_tbl
+@@ -303,7 +294,6 @@ struct sde_hw_intr {
+ 	struct sde_hw_blk_reg_map hw;
+ 	struct sde_hw_intr_ops ops;
+ 	u32 *cache_irq_mask;
+-	u32 *save_irq_status;
+ 	u32 irq_idx_tbl_size;
+ 	u32 sde_irq_size;
+ 	struct sde_intr_reg *sde_irq_tbl;
+diff --git a/drivers/gpu/drm/msm/sde/sde_hw_intf.c b/drivers/gpu/drm/msm/sde/sde_hw_intf.c
+index 21b671164..ba7510ab3 100644
+--- a/drivers/gpu/drm/msm/sde/sde_hw_intf.c
++++ b/drivers/gpu/drm/msm/sde/sde_hw_intf.c
+@@ -613,7 +613,7 @@ static int sde_hw_intf_connect_external_te(struct sde_hw_intf *intf,
+ }
+ 
+ static int sde_hw_intf_get_vsync_info(struct sde_hw_intf *intf,
+-		struct sde_hw_pp_vsync_info *info)
++		struct sde_hw_pp_vsync_info *info, bool wr_ptr_only)
+ {
+ 	struct sde_hw_blk_reg_map *c = &intf->hw;
+ 	u32 val;
+@@ -623,12 +623,14 @@ static int sde_hw_intf_get_vsync_info(struct sde_hw_intf *intf,
+ 
+ 	c = &intf->hw;
+ 
+-	val = SDE_REG_READ(c, INTF_TEAR_VSYNC_INIT_VAL);
+-	info->rd_ptr_init_val = val & 0xffff;
++	if (!wr_ptr_only) {
++		val = SDE_REG_READ(c, INTF_TEAR_VSYNC_INIT_VAL);
++		info->rd_ptr_init_val = val & 0xffff;
+ 
+-	val = SDE_REG_READ(c, INTF_TEAR_INT_COUNT_VAL);
+-	info->rd_ptr_frame_count = (val & 0xffff0000) >> 16;
+-	info->rd_ptr_line_count = val & 0xffff;
++		val = SDE_REG_READ(c, INTF_TEAR_INT_COUNT_VAL);
++		info->rd_ptr_frame_count = (val & 0xffff0000) >> 16;
++		info->rd_ptr_line_count = val & 0xffff;
++	}
+ 
+ 	val = SDE_REG_READ(c, INTF_TEAR_LINE_COUNT);
+ 	info->wr_ptr_line_count = val & 0xffff;
+diff --git a/drivers/gpu/drm/msm/sde/sde_hw_intf.h b/drivers/gpu/drm/msm/sde/sde_hw_intf.h
+index 413aac279..ec38000c1 100644
+--- a/drivers/gpu/drm/msm/sde/sde_hw_intf.h
++++ b/drivers/gpu/drm/msm/sde/sde_hw_intf.h
+@@ -141,7 +141,7 @@ struct sde_hw_intf_ops {
+ 	 * line_count
+ 	 */
+ 	int (*get_vsync_info)(struct sde_hw_intf *intf,
+-			struct sde_hw_pp_vsync_info  *info);
++			struct sde_hw_pp_vsync_info  *info, bool wr_ptr_only);
+ 
+ 	/**
+ 	 * configure and enable the autorefresh config
+diff --git a/drivers/gpu/drm/msm/sde/sde_hw_lm.c b/drivers/gpu/drm/msm/sde/sde_hw_lm.c
+index 9b8d253bd..cff0b0d4b 100644
+--- a/drivers/gpu/drm/msm/sde/sde_hw_lm.c
++++ b/drivers/gpu/drm/msm/sde/sde_hw_lm.c
+@@ -178,8 +178,16 @@ static void sde_hw_lm_clear_dim_layer(struct sde_hw_mixer *ctx)
+ 	int stage_off, i;
+ 	u32 reset = BIT(16), val;
+ 
++	if (!ctx->dim.enabled)
++		return;
++
++	ctx->dim.enabled = false;
+ 	reset = ~reset;
+ 	for (i = SDE_STAGE_0; i <= sblk->maxblendstages; i++) {
++		if (!ctx->dim.stage[i])
++			continue;
++
++		ctx->dim.stage[i] = false;
+ 		stage_off = _stage_offset(ctx, i);
+ 		if (WARN_ON(stage_off < 0))
+ 			return;
+@@ -210,6 +218,8 @@ static void sde_hw_lm_setup_dim_layer(struct sde_hw_mixer *ctx,
+ 		return;
+ 	}
+ 
++	ctx->dim.enabled = true;
++	ctx->dim.stage[dim_layer->stage] = true;
+ 	alpha = dim_layer->color_fill.color_3 & 0xFF;
+ 	val = ((dim_layer->color_fill.color_1 << 2) & 0xFFF) << 16 |
+ 			((dim_layer->color_fill.color_0 << 2) & 0xFFF);
+diff --git a/drivers/gpu/drm/msm/sde/sde_hw_lm.h b/drivers/gpu/drm/msm/sde/sde_hw_lm.h
+index 8a146bd22..551ff2fc0 100644
+--- a/drivers/gpu/drm/msm/sde/sde_hw_lm.h
++++ b/drivers/gpu/drm/msm/sde/sde_hw_lm.h
+@@ -104,6 +104,11 @@ struct sde_hw_mixer {
+ 
+ 	/* store mixer info specific to display */
+ 	struct sde_hw_mixer_cfg cfg;
++
++	struct {
++		bool enabled;
++		bool stage[SDE_STAGE_MAX];
++	} dim;
+ };
+ 
+ /**
+diff --git a/drivers/gpu/drm/msm/sde/sde_hw_pingpong.c b/drivers/gpu/drm/msm/sde/sde_hw_pingpong.c
+index 64c1a90f5..e03eb3d83 100644
+--- a/drivers/gpu/drm/msm/sde/sde_hw_pingpong.c
++++ b/drivers/gpu/drm/msm/sde/sde_hw_pingpong.c
+@@ -404,7 +404,7 @@ static int sde_hw_pp_connect_external_te(struct sde_hw_pingpong *pp,
+ }
+ 
+ static int sde_hw_pp_get_vsync_info(struct sde_hw_pingpong *pp,
+-		struct sde_hw_pp_vsync_info *info)
++		struct sde_hw_pp_vsync_info *info, bool wr_ptr_only)
+ {
+ 	struct sde_hw_blk_reg_map *c;
+ 	u32 val;
+@@ -413,12 +413,14 @@ static int sde_hw_pp_get_vsync_info(struct sde_hw_pingpong *pp,
+ 		return -EINVAL;
+ 	c = &pp->hw;
+ 
+-	val = SDE_REG_READ(c, PP_VSYNC_INIT_VAL);
+-	info->rd_ptr_init_val = val & 0xffff;
++	if (!wr_ptr_only) {
++		val = SDE_REG_READ(c, PP_VSYNC_INIT_VAL);
++		info->rd_ptr_init_val = val & 0xffff;
+ 
+-	val = SDE_REG_READ(c, PP_INT_COUNT_VAL);
+-	info->rd_ptr_frame_count = (val & 0xffff0000) >> 16;
+-	info->rd_ptr_line_count = val & 0xffff;
++		val = SDE_REG_READ(c, PP_INT_COUNT_VAL);
++		info->rd_ptr_frame_count = (val & 0xffff0000) >> 16;
++		info->rd_ptr_line_count = val & 0xffff;
++	}
+ 
+ 	val = SDE_REG_READ(c, PP_LINE_COUNT);
+ 	info->wr_ptr_line_count = val & 0xffff;
+diff --git a/drivers/gpu/drm/msm/sde/sde_hw_pingpong.h b/drivers/gpu/drm/msm/sde/sde_hw_pingpong.h
+index 9cc755237..e83c26bf0 100644
+--- a/drivers/gpu/drm/msm/sde/sde_hw_pingpong.h
++++ b/drivers/gpu/drm/msm/sde/sde_hw_pingpong.h
+@@ -72,7 +72,7 @@ struct sde_hw_pingpong_ops {
+ 	 * line_count
+ 	 */
+ 	int (*get_vsync_info)(struct sde_hw_pingpong *pp,
+-			struct sde_hw_pp_vsync_info  *info);
++			struct sde_hw_pp_vsync_info  *info, bool wr_ptr_only);
+ 
+ 	/**
+ 	 * configure and enable the autorefresh config
+diff --git a/drivers/gpu/drm/msm/sde/sde_hw_util.c b/drivers/gpu/drm/msm/sde/sde_hw_util.c
+index 013a44263..fe4d4ccfc 100644
+--- a/drivers/gpu/drm/msm/sde/sde_hw_util.c
++++ b/drivers/gpu/drm/msm/sde/sde_hw_util.c
+@@ -79,10 +79,6 @@ void sde_reg_write(struct sde_hw_blk_reg_map *c,
+ 		u32 val,
+ 		const char *name)
+ {
+-	/* don't need to mutex protect this */
+-	if (c->log_mask & sde_hw_util_log_mask)
+-		SDE_DEBUG_DRIVER("[%s:0x%X] <= 0x%X\n",
+-				name, c->blk_off + reg_off, val);
+ 	writel_relaxed(val, c->base_off + c->blk_off + reg_off);
+ }
+ 
+diff --git a/drivers/gpu/drm/msm/sde/sde_kms.h b/drivers/gpu/drm/msm/sde/sde_kms.h
+index 1a4fe7139..db8bff1ba 100644
+--- a/drivers/gpu/drm/msm/sde/sde_kms.h
++++ b/drivers/gpu/drm/msm/sde/sde_kms.h
+@@ -47,36 +47,21 @@
+  * @fmt: Pointer to format string
+  */
+ #define SDE_DEBUG(fmt, ...)                                                \
+-	do {                                                               \
+-		if (unlikely(drm_debug & DRM_UT_KMS))                      \
+-			DRM_DEBUG(fmt, ##__VA_ARGS__); \
+-		else                                                       \
+-			pr_debug(fmt, ##__VA_ARGS__);                      \
+-	} while (0)
++	no_printk(fmt, ##__VA_ARGS__)
+ 
+ /**
+  * SDE_INFO - macro for kms/plane/crtc/encoder/connector logs
+  * @fmt: Pointer to format string
+  */
+ #define SDE_INFO(fmt, ...)                                                \
+-	do {                                                               \
+-		if (unlikely(drm_debug & DRM_UT_KMS))                      \
+-			DRM_INFO(fmt, ##__VA_ARGS__); \
+-		else                                                       \
+-			pr_info(fmt, ##__VA_ARGS__);                      \
+-	} while (0)
++	no_printk(fmt, ##__VA_ARGS__)
+ 
+ /**
+  * SDE_DEBUG_DRIVER - macro for hardware driver logging
+  * @fmt: Pointer to format string
+  */
+ #define SDE_DEBUG_DRIVER(fmt, ...)                                         \
+-	do {                                                               \
+-		if (unlikely(drm_debug & DRM_UT_DRIVER))                   \
+-			DRM_ERROR(fmt, ##__VA_ARGS__); \
+-		else                                                       \
+-			pr_debug(fmt, ##__VA_ARGS__);                      \
+-	} while (0)
++	no_printk(fmt, ##__VA_ARGS__)
+ 
+ #define SDE_ERROR(fmt, ...) pr_err("[sde error]" fmt, ##__VA_ARGS__)
+ 

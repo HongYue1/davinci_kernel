@@ -81,6 +81,17 @@ if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
     apply_patches "scripts/goodies/patches/display/sde-pmqos/$ROM_IMPORT.patch"
 fi
 
+# Display and GPU driver hot paths: less CPU work per frame in the SDE
+# commit/IRQ path and per submission in kgsl, from Sultan Alsawaf's sm8150 4.14
+# kernel. Each ROM gets the subset its tree does not carry yet (crDroid and
+# PixelOS already ship most of it).
+for p in display/sde-hotpath kgsl-hotpath kgsl-ioctl-wake; do
+    if [ -f "scripts/goodies/patches/$p/$ROM_IMPORT.patch" ]; then
+        echo "-- Applying $p..."
+        apply_patches "scripts/goodies/patches/$p/$ROM_IMPORT.patch"
+    fi
+done
+
 # kgsl: while the GPU is awake, kgsl holds a CPU_DMA_LATENCY vote on the CPU that
 # handles its IRQ (pm-qos-active-latency, 67 us in the sdmmagpie DT). That only
 # allows WFI, so the CPU never power-collapses during light redraw. Raise the
