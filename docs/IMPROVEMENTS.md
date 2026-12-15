@@ -3,7 +3,7 @@
 Source: `git log` of `master` and the review branches, plus the build and phone test notes.
 Updated after every train or landing.
 
-Last update: 2026-12-15 21:00 (Africa/Cairo). `master` = `d6ceecf` (train-3 landed and pushed to origin; history rewritten with your identity, hashes below are the new ones).
+Last update: 2026-12-15 21:20 (Africa/Cairo). `master` = `d6ceecf` (train-3 landed and pushed to origin; history rewritten with your identity, hashes below are the new ones).
 
 ## Train-3 on the phone
 
@@ -93,7 +93,7 @@ Commit hashes are the ones on `master` (after the rebase onto `review/c3-dedupe`
 | Idea | What is compared | Perf / battery expectation |
 |---|---|---|
 | Tune the kernel for the A55 little cores (`-mcpu=cortex-a55`) instead of A76; and make the ThinLTO import limit 5 actually apply (it was in a variable 4.14 never reads) | A (current) vs B (a55) vs B+C5 (a55 + limit 5). a55 change is `a7e7eaf` on `review/k1-a55`, t3+a55 build for a clean A/B | llvm-mca: A55 -1.4..-10.6% cycles on hot functions, A76 about equal; limit 5: .text -13%, Image.gz -11% (less I-cache pressure on A55, maybe less inlining) |
-| GPU and display power votes that keep CPUs out of deep idle | stock vs GPU idle-timer 40 vs GPU QoS 1000 vs both; then the display vote | Static home: no difference. Light redraw: the display driver's 300 us CPU0-1 vote was the main blocker (fix below). With that fix in, the GPU's 67 us vote shows: CPU3 deep idle 0% -> 65% and CPU2 56% with GPU QoS 1000, silver deep-idle time +39% vs train-3 stock. Jank A/B (Settings scroll, ABAB) running; a kernel-side default is being prepared, since AnyKernel3 does not flash the DT |
+| GPU and display power votes that keep CPUs out of deep idle | stock vs GPU idle-timer 40 vs GPU QoS 1000 vs both; then the display vote | Static home: no difference. Light redraw: the display driver's 300 us CPU0-1 vote was the main blocker (fix below). With that fix in, the GPU's 67 us vote shows: CPU3 deep idle 0% -> 65% and CPU2 56% with GPU QoS 1000, silver deep-idle time +39% vs train-3 stock. Jank (Settings scroll, 5 runs each): no regression (janky 0.13-0.40% vs 0.13-0.66%, same p50-p99 17/19/20/23 ms). Change is on `review/gpu-qos` (`0f09a66`); a kernel-side default is being prepared, since AnyKernel3 does not flash the DT |
 | CPU min-frequency floor at the most efficient OPP (little 768 MHz, big 806 MHz; 300/576 MHz cost more energy per cycle) | stock vs floor: light use, video, screen-off drain, jank | Battery gain expected, perf neutral or better |
 | I/O scheduler: cfq (slice_idle 0) vs deadline + WBT | fio/AndroBench rand4k under background write, app launch while installing | Keep cfq unless measured better (cfq disables WBT) |
 | Display: drop the sde encoder's CPU0-1 pm_qos latency vote during commits, and free commit state off the commit thread | `2a570ee` (`review/d70-display`) | First A/B under light redraw: CPU0-1 deep idle 0% -> 60%, silver cluster deep-idle time +18%, busy time unchanged. Jank run and a repeat at 30 min uptime pending |
@@ -111,7 +111,7 @@ Commit hashes are the ones on `master` (after the rebase onto `review/c3-dedupe`
 | Unlocking more hardware (panel refresh overclock, DC dimming, audio gain, vibration strength, charge limit/bypass, HW RNG) | Reviewed: nothing worth unlocking; you said no panel overclock |
 | Polly loop optimizer | Finds no profitable loop nests in kernel code (0 SCoPs at default heuristics) |
 | `-fno-plt` / `-fno-semantic-interposition` | No-op: kernel C is built `-fno-PIE -fno-pic` |
-| Clang PGO / AutoFDO / Propeller, HZ=1000 (CachyOS-style) | 4.14 has no AutoFDO/Propeller support and needs on-device profiles; HZ=1000 is a desktop choice, 300 kept for tick power |
+| Clang PGO / AutoFDO / Propeller, HZ=1000 (CachyOS-style) | Not done (your call): no CoreSight ETM on this phone (secure boot, no coresight nodes); IP-sample AutoFDO works but needs a debug profiling image and a device session per ROM refresh. Propeller has no arm64 support in 4.14. HZ=1000 is a desktop choice, 300 kept for tick power |
 | Default qdisc CAKE | CAKE stays built (you added it), fq is the default because it paces BBR3 |
 | kgsl owner check on mmap paths | The real CVE-2021-1905 fixes are already in the ROM trees |
 | Turn off RCU expedited grace periods (DT bootargs keep them on) | A/B on your phone: rcu_expedited=0 did not reduce IPIs, screen on (8.1k/6.0k vs 6.1k/4.2k) or screen off. Kept as is |
@@ -129,7 +129,6 @@ Commit hashes are the ones on `master` (after the rebase onto `review/c3-dedupe`
 | 5 GHz Wi-Fi and hotspot stop working right after GApps setup (fine without GApps) | Investigating: suspect the country code / regulatory domain set during setup; needs logs from a GApps install |
 | UFS clock-ungate work runs on a normal-priority kworker on LOS/DerpFest (PixelOS/crDroid and upstream 5.11 use WQ_HIGHPRI); clocks gate after 10 ms idle, so it sits on the first-I/O-after-idle path | `bc29343` on `review/k3-f2fs-cp`, ready for train-4: applies at fuzz 0 on LOS/DerpFest, ufshcd builds. Faster first I/O after idle, no battery cost expected |
 | Quick Settings tile app 'Torch strength' (cycles torch current via su, clamped to max_brightness; long-press flash boost) | `cb7554e` on `review/torch-tile`; separate APK, not part of the kernel. Review fixes are in: only SystemUI can open the boost (STATUS_BAR_SERVICE), boost at most every 30 s, signing key kept out of git |
-| Kernel AutoFDO (CachyOS-style PGO) | Feasibility study: ETM is almost surely fused off on retail ARMv8 phones; fallback is IP-sample AutoFDO (simpleperf cpu-cycles + llvm-profgen >= 19 --leading-ip-only), pending a device check |
 
 ## Review coverage
 
