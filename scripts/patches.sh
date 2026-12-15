@@ -9,7 +9,13 @@ KPATCH_PATCH="$(raw_url TheSillyOk/kernel_ls_patches "$LS_PATCHES_REF" kpatch_fi
 
 # Apply LTO and kpatch patches for 4.14
 echo "-- Applying LTO patches..."
-apply_patches "$LTO_PATCH"
+# PixelOS, DerpFest and crDroid already carry this Makefile.build change (other
+# whitespace, so the patch only reverse-matches with fuzz 3): detect it by content.
+if grep -q 'wildcard $(n).symversions' scripts/Makefile.build; then
+    echo "-- LTO symversions fix already in tree, skipping: fix_lto.patch"
+else
+    apply_patches "$LTO_PATCH"
+fi
 
 echo "-- Applying KPATCH patches..."
 apply_patches "$KPATCH_PATCH"
@@ -57,7 +63,7 @@ fi
 echo "-- Applying schedutil iowait boost cap patch..."
 apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 
-echo "-- Applying kgsl high-prio workqueue and CVE-2021-1905 patch..."
+echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
 # PixelOS lags LineageOS on vendor security fixes for the same SoC (adsprpc
@@ -105,6 +111,12 @@ else
 fi
 echo "CONFIG_KALLSYMS_ALL=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $MAIN_DEFCONFIG
+# ARMv8 CRC32/PMULL crc32 + crc32c: f2fs and ext4 metadata checksums go through
+# the crypto API, generic table code otherwise
+echo "CONFIG_CRYPTO_CRC32_ARM64_CE=y" >> $MAIN_DEFCONFIG
+# Goodix GTX8 debug tools (/dev/gtp_tools): unused by the ROMs, GTP_SEND_CONFIG
+# copies a user length into a 1024-byte buffer, heap overflow from root
+echo "CONFIG_TOUCHSCREEN_GOODIX_GTX8_TOOLS=n" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_LZ4=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_LZO=y" >> $MAIN_DEFCONFIG
 

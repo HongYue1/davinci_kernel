@@ -1,5 +1,5 @@
 diff --git a/include/linux/sched.h b/include/linux/sched.h
-index fdb3226..827b923 100644
+index fdb32262692de48af42d95cc71f693edaf7431b0..827b923855b508cd326363aa383975670446e5dc 100644
 --- a/include/linux/sched.h
 +++ b/include/linux/sched.h
 @@ -508,7 +508,16 @@ struct sched_entity {
@@ -21,7 +21,7 @@ index fdb3226..827b923 100644
  
  	struct sched_statistics		statistics;
 diff --git a/include/linux/sched/task.h b/include/linux/sched/task.h
-index 72235af..8c6b660 100644
+index 72235af2385b302cbbc6e61cdfe2e2cbf0eb042a..8c6b660bd43324789ea18d94522a212e76fc6431 100644
 --- a/include/linux/sched/task.h
 +++ b/include/linux/sched/task.h
 @@ -51,6 +51,7 @@ extern asmlinkage void schedule_tail(struct task_struct *prev);
@@ -33,10 +33,10 @@ index 72235af..8c6b660 100644
  
  void __noreturn do_task_dead(void);
 diff --git a/init/Kconfig b/init/Kconfig
-index e67bd0f..b54afc5 100644
+index 5ec8af22b1a646f4a67d963f79f61f216d3e03b0..6d06e9337b1059f76e838ecc126b02c31041afbb 100644
 --- a/init/Kconfig
 +++ b/init/Kconfig
-@@ -1046,6 +1046,25 @@ config NET_NS
+@@ -1059,6 +1059,25 @@ config NET_NS
  
  endif # NAMESPACES
  
@@ -63,7 +63,7 @@ index e67bd0f..b54afc5 100644
  	bool "Automatic process group scheduling"
  	select CGROUPS
 diff --git a/kernel/fork.c b/kernel/fork.c
-index 0ecc3b2..ff8d0d9 100644
+index 0ecc3b2ae0eb46973609a6ea0ed177b28fcec75f..ff8d0d9b657a9e158e84a9e0b0551ddf47f68967 100644
 --- a/kernel/fork.c
 +++ b/kernel/fork.c
 @@ -2109,6 +2109,7 @@ static __latent_entropy struct task_struct *copy_process(
@@ -75,7 +75,7 @@ index 0ecc3b2..ff8d0d9 100644
  	cgroup_threadgroup_change_end(current);
  	perf_event_fork(p);
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 06da5e0..3269ec5 100644
+index 06da5e0caf4e1a2c56e8987ca53ef22b7534aa96..3269ec5fa7809af8597a0dff9be602029c09f757 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -2290,6 +2290,158 @@ int wake_up_state(struct task_struct *p, unsigned int state)
@@ -275,7 +275,7 @@ index 06da5e0..3269ec5 100644
  	wait_bit_init();
  
 diff --git a/kernel/sched/debug.c b/kernel/sched/debug.c
-index 90cf83d..c54356f 100644
+index 90cf83dee22f0d92b5edf570cec92e1c84569e53..c54356f3d3a2f54e773bf42ff8beffcb9cf46a34 100644
 --- a/kernel/sched/debug.c
 +++ b/kernel/sched/debug.c
 @@ -552,6 +552,9 @@ print_task(struct seq_file *m, struct rq *rq, struct task_struct *p)
@@ -289,7 +289,7 @@ index 90cf83d..c54356f 100644
  	SEQ_printf(m, " %d %d", task_node(p), task_numa_group_id(p));
  #endif
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index 1439151..651ca26 100644
+index 143915151de78ba9d771c78a3e907799eb3e2828..e25b129d949457ee036ca2cd568866ef27e010a2 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -87,10 +87,16 @@ walt_dec_cfs_rq_stats(struct cfs_rq *cfs_rq, struct task_struct *p) {}
@@ -447,13 +447,20 @@ index 1439151..651ca26 100644
  	return delta;
  }
  
-@@ -950,7 +1050,13 @@ static void update_curr(struct cfs_rq *cfs_rq)
+@@ -950,7 +1050,20 @@ static void update_curr(struct cfs_rq *cfs_rq)
  	curr->sum_exec_runtime += delta_exec;
  	schedstat_add(cfs_rq->exec_clock, delta_exec);
  
 +#ifdef CONFIG_SCHED_BORE
-+	curr->burst_time += delta_exec;
-+	update_burst_penalty(curr);
++	/*
++	 * Burst accounting is per task: a group entity never goes through
++	 * restart_burst(), so its burst_time would only ever grow and its
++	 * burst_score with it, scaling the whole cgroup's vruntime up.
++	 */
++	if (entity_is_task(curr)) {
++		curr->burst_time += delta_exec;
++		update_burst_penalty(curr);
++	}
 +	curr->vruntime += max(1ULL, calc_delta_fair(delta_exec, curr));
 +#else
  	curr->vruntime += calc_delta_fair(delta_exec, curr);
@@ -461,7 +468,7 @@ index 1439151..651ca26 100644
  	update_min_vruntime(cfs_rq);
  
  	if (entity_is_task(curr)) {
-@@ -5432,6 +5538,15 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+@@ -5432,6 +5545,15 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
  	 */
  	schedtune_dequeue_task(p, cpu_of(rq));
  
@@ -477,7 +484,7 @@ index 1439151..651ca26 100644
  	for_each_sched_entity(se) {
  		cfs_rq = cfs_rq_of(se);
  		dequeue_entity(cfs_rq, se, flags);
-@@ -8940,10 +9055,12 @@ static void yield_task_fair(struct rq *rq)
+@@ -8940,10 +9062,12 @@ static void yield_task_fair(struct rq *rq)
  	/*
  	 * Are we the only task in the tree?
  	 */
@@ -490,7 +497,7 @@ index 1439151..651ca26 100644
  
  	if (curr->policy != SCHED_BATCH) {
  		update_rq_clock(rq);
-@@ -8951,6 +9068,13 @@ static void yield_task_fair(struct rq *rq)
+@@ -8951,6 +9075,13 @@ static void yield_task_fair(struct rq *rq)
  		 * Update run-time statistics of the 'current'.
  		 */
  		update_curr(cfs_rq);
@@ -504,7 +511,7 @@ index 1439151..651ca26 100644
  		/*
  		 * Tell update_rq_clock() that we've just updated,
  		 * so we don't do microscopic update in schedule()
-@@ -8958,6 +9082,18 @@ static void yield_task_fair(struct rq *rq)
+@@ -8958,6 +9089,18 @@ static void yield_task_fair(struct rq *rq)
  		 */
  		rq_clock_skip_update(rq, true);
  	}
@@ -523,7 +530,7 @@ index 1439151..651ca26 100644
  
  	set_skip_buddy(se);
  }
-@@ -12350,6 +12486,9 @@ static void task_fork_fair(struct task_struct *p)
+@@ -12350,6 +12493,9 @@ static void task_fork_fair(struct task_struct *p)
  		update_curr(cfs_rq);
  		se->vruntime = curr->vruntime;
  	}
@@ -534,10 +541,11 @@ index 1439151..651ca26 100644
  
  	if (sysctl_sched_child_runs_first && curr && entity_before(curr, se)) {
 diff --git a/kernel/sysctl.c b/kernel/sysctl.c
-index 692ffa9..1ace7fe 100644
+index 692ffa96d64c8764d5fad00d89119c7eda0b7854..1ace7fecd358782df1492cf72e8e2c4fe489c562 100644
 --- a/kernel/sysctl.c
 +++ b/kernel/sysctl.c
-@@ -157,5 +157,18 @@
+@@ -156,6 +156,19 @@ static int minolduid;
+ static int ngroups_max = NGROUPS_MAX;
  static const int cap_last_cap = CAP_LAST_CAP;
  
 +#ifdef CONFIG_SCHED_BORE

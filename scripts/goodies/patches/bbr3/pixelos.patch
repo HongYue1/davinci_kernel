@@ -1,5 +1,5 @@
 diff --git a/Documentation/networking/ip-sysctl.txt b/Documentation/networking/ip-sysctl.txt
-index 1a875a8..c6a95e3 100644
+index 1539d1352b0045a5e4706ebb850b661ae21fdfe1..730a1b7164928f7a14b5055de16471fdb07d393d 100644
 --- a/Documentation/networking/ip-sysctl.txt
 +++ b/Documentation/networking/ip-sysctl.txt
 @@ -294,8 +294,7 @@ tcp_ecn_fallback - BOOLEAN
@@ -13,10 +13,10 @@ index 1a875a8..c6a95e3 100644
  tcp_fin_timeout - INTEGER
  	The length of time an orphaned (no longer referenced by any
 diff --git a/include/linux/netdevice.h b/include/linux/netdevice.h
-index bba00f7..237c818 100644
+index 698d6e12894f32404614cafb8c0c73775fe87a32..e6ba7c4e71e84a784dc3a31a2085d35cfa27212d 100644
 --- a/include/linux/netdevice.h
 +++ b/include/linux/netdevice.h
-@@ -2001,6 +2001,7 @@ struct net_device {
+@@ -2008,6 +2008,7 @@ struct net_device {
  
  	/* for setting kernel sock attribute on TCP connection setup */
  #define GSO_MAX_SIZE		65536
@@ -25,7 +25,7 @@ index bba00f7..237c818 100644
  #define GSO_MAX_SEGS		65535
  	u16			gso_max_segs;
 diff --git a/include/linux/tcp.h b/include/linux/tcp.h
-index 179335b..76ad8e0 100644
+index 179335bb36ae82fbc9993ab7ddc4f44d1edf81cd..76ad8e05c5878aa46f8c62d7f0b1f88f4d9b89a1 100644
 --- a/include/linux/tcp.h
 +++ b/include/linux/tcp.h
 @@ -85,7 +85,6 @@ struct tcp_sack_block {
@@ -63,7 +63,7 @@ index 179335b..76ad8e0 100644
  /* RTT measurement */
  	u64	tcp_mstamp;	/* most recent packet received/sent */
 diff --git a/include/net/inet_connection_sock.h b/include/net/inet_connection_sock.h
-index 88a2925..33677b8 100644
+index a0013b5444fa9fa9bd382c22668b6327e2248352..73f63966975fb0069ad7f75a350696e42271e7e7 100644
 --- a/include/net/inet_connection_sock.h
 +++ b/include/net/inet_connection_sock.h
 @@ -142,8 +142,9 @@ struct inet_connection_sock {
@@ -89,7 +89,7 @@ index 88a2925..33677b8 100644
  
  void inet_csk_init_xmit_timers(struct sock *sk,
 diff --git a/include/net/tcp.h b/include/net/tcp.h
-index 8c34c9d..50fb4c4 100644
+index fda9f0772294d713582facad0deeadef0deced2c..3bea45f8c81746961ef2aba2401e279f3e9a7583 100644
 --- a/include/net/tcp.h
 +++ b/include/net/tcp.h
 @@ -55,6 +55,23 @@ extern struct inet_hashinfo tcp_hashinfo;
@@ -133,7 +133,7 @@ index 8c34c9d..50fb4c4 100644
  void tcp_close(struct sock *sk, long timeout);
  void tcp_init_sock(struct sock *sk);
  void tcp_init_transfer(struct sock *sk, int bpf_op, struct sk_buff *skb);
-@@ -845,7 +863,7 @@ struct tcp_skb_cb {
+@@ -846,7 +864,7 @@ struct tcp_skb_cb {
  	};
  	__u8		tcp_flags;	/* TCP header flags. (tcp[13])	*/
  
@@ -142,7 +142,7 @@ index 8c34c9d..50fb4c4 100644
  #define TCPCB_SACKED_ACKED	0x01	/* SKB ACK'd by a SACK block	*/
  #define TCPCB_SACKED_RETRANS	0x02	/* SKB retransmitted		*/
  #define TCPCB_LOST		0x04	/* SKB is lost			*/
-@@ -863,15 +881,22 @@ struct tcp_skb_cb {
+@@ -864,15 +882,22 @@ struct tcp_skb_cb {
  	__u32		ack_seq;	/* Sequence number ACK'd	*/
  	union {
  		struct {
@@ -166,7 +166,7 @@ index 8c34c9d..50fb4c4 100644
  		} tx;   /* only used for outgoing skbs */
  		union {
  			struct inet_skb_parm	h4;
-@@ -995,6 +1020,7 @@ enum tcp_ca_event {
+@@ -971,6 +996,7 @@ enum tcp_ca_event {
  	CA_EVENT_LOSS,		/* loss timeout */
  	CA_EVENT_ECN_NO_CE,	/* ECT set, but not CE marked */
  	CA_EVENT_ECN_IS_CE,	/* received CE marked IP packet */
@@ -174,7 +174,7 @@ index 8c34c9d..50fb4c4 100644
  };
  
  /* Information about inbound ACK, passed to cong_ops->in_ack_event() */
-@@ -1017,6 +1043,8 @@ enum tcp_ca_ack_event_flags {
+@@ -993,6 +1019,8 @@ enum tcp_ca_ack_event_flags {
  #define TCP_CONG_NON_RESTRICTED 0x1
  /* Requires ECN/ECT set on all packets */
  #define TCP_CONG_NEEDS_ECN	0x2
@@ -183,7 +183,7 @@ index 8c34c9d..50fb4c4 100644
  #define TCP_CONG_MASK	(TCP_CONG_NON_RESTRICTED | TCP_CONG_NEEDS_ECN)
  
  union tcp_cc_info;
-@@ -1037,8 +1065,13 @@ struct ack_sample {
+@@ -1013,8 +1041,13 @@ struct ack_sample {
   */
  struct rate_sample {
  	u64  prior_mstamp; /* starting timestamp for interval */
@@ -197,7 +197,7 @@ index 8c34c9d..50fb4c4 100644
  	long interval_us;	/* time for tp->delivered to incr "delivered" */
  	long rtt_us;		/* RTT of last (S)ACKed packet (or -1) */
  	int  losses;		/* number of packets marked lost upon ACK */
-@@ -1047,6 +1080,8 @@ struct rate_sample {
+@@ -1023,6 +1056,8 @@ struct rate_sample {
  	bool is_app_limited;	/* is sample from packet with bubble in pipe? */
  	bool is_retrans;	/* is sample from retransmission? */
  	bool is_ack_delayed;	/* is this (likely) a delayed ACK? */
@@ -206,7 +206,7 @@ index 8c34c9d..50fb4c4 100644
  };
  
  struct tcp_congestion_ops {
-@@ -1073,10 +1108,14 @@ struct tcp_congestion_ops {
+@@ -1049,10 +1084,14 @@ struct tcp_congestion_ops {
  	u32  (*undo_cwnd)(struct sock *sk);
  	/* hook for packet ack accounting (optional) */
  	void (*pkts_acked)(struct sock *sk, const struct ack_sample *sample);
@@ -221,7 +221,7 @@ index 8c34c9d..50fb4c4 100644
  	/* call when packets are delivered to update cwnd and pacing rate,
  	 * after all the ca_state processing. (optional)
  	 */
-@@ -1122,6 +1161,14 @@ static inline char *tcp_ca_get_name_by_key(u32 key, char *buffer)
+@@ -1098,6 +1137,14 @@ static inline char *tcp_ca_get_name_by_key(u32 key, char *buffer)
  }
  #endif
  
@@ -236,7 +236,7 @@ index 8c34c9d..50fb4c4 100644
  static inline bool tcp_ca_needs_ecn(const struct sock *sk)
  {
  	const struct inet_connection_sock *icsk = inet_csk(sk);
-@@ -1147,6 +1194,7 @@ static inline void tcp_ca_event(struct sock *sk, const enum tcp_ca_event event)
+@@ -1123,6 +1170,7 @@ static inline void tcp_ca_event(struct sock *sk, const enum tcp_ca_event event)
  }
  
  /* From tcp_rate.c */
@@ -244,7 +244,7 @@ index 8c34c9d..50fb4c4 100644
  void tcp_rate_skb_sent(struct sock *sk, struct sk_buff *skb);
  void tcp_rate_skb_delivered(struct sock *sk, struct sk_buff *skb,
  			    struct rate_sample *rs);
-@@ -1160,7 +1208,6 @@ void tcp_rate_check_app_limited(struct sock *sk);
+@@ -1136,7 +1184,6 @@ void tcp_rate_check_app_limited(struct sock *sk);
   *
   * tcp_is_sack - SACK enabled
   * tcp_is_reno - No SACK
@@ -252,7 +252,7 @@ index 8c34c9d..50fb4c4 100644
   */
  static inline int tcp_is_sack(const struct tcp_sock *tp)
  {
-@@ -1172,16 +1219,6 @@ static inline bool tcp_is_reno(const struct tcp_sock *tp)
+@@ -1148,16 +1195,6 @@ static inline bool tcp_is_reno(const struct tcp_sock *tp)
  	return !tcp_is_sack(tp);
  }
  
@@ -269,7 +269,7 @@ index 8c34c9d..50fb4c4 100644
  static inline unsigned int tcp_left_out(const struct tcp_sock *tp)
  {
  	return tp->sacked_out + tp->lost_out;
-@@ -2386,4 +2423,51 @@ void clean_acked_data_disable(struct inet_connection_sock *icsk);
+@@ -2364,4 +2401,51 @@ void clean_acked_data_disable(struct inet_connection_sock *icsk);
  void clean_acked_data_flush(void);
  #endif
  
@@ -322,7 +322,7 @@ index 8c34c9d..50fb4c4 100644
 +
  #endif	/* _TCP_H */
 diff --git a/include/uapi/linux/inet_diag.h b/include/uapi/linux/inet_diag.h
-index f7df51f..5245567 100644
+index f7df51ffd2a49eea33aa3a7d9843d3c145598bcc..5245567cd4be9743f47e974487793395a8a10068 100644
 --- a/include/uapi/linux/inet_diag.h
 +++ b/include/uapi/linux/inet_diag.h
 @@ -193,11 +193,67 @@ struct tcp_bbr_info {
@@ -394,7 +394,7 @@ index f7df51f..5245567 100644
  };
  #endif /* _UAPI_INET_DIAG_H_ */
 diff --git a/include/uapi/linux/rtnetlink.h b/include/uapi/linux/rtnetlink.h
-index a6d37c2..d02189c 100644
+index a6d37c2ea355634d2dcbd6d7c2ebc603f58d4fac..d02189cd6d9053d420928547d0c004cbe0e89c14 100644
 --- a/include/uapi/linux/rtnetlink.h
 +++ b/include/uapi/linux/rtnetlink.h
 @@ -440,9 +440,12 @@ enum {
@@ -412,7 +412,7 @@ index a6d37c2..d02189c 100644
  struct rta_session {
  	__u8	proto;
 diff --git a/include/uapi/linux/snmp.h b/include/uapi/linux/snmp.h
-index 9cc679a..25543cc 100644
+index 9cc679ab52b4bc79f0ab78e7f948345e06f56aaa..25543cc7cbd8488b8ed2fe9e76b8a62aad818ceb 100644
 --- a/include/uapi/linux/snmp.h
 +++ b/include/uapi/linux/snmp.h
 @@ -192,7 +192,6 @@ enum
@@ -424,7 +424,7 @@ index 9cc679a..25543cc 100644
  	LINUX_MIB_TCPRENOREORDER,		/* TCPRenoReorder */
  	LINUX_MIB_TCPTSREORDER,			/* TCPTSReorder */
 diff --git a/net/ipv4/Kconfig b/net/ipv4/Kconfig
-index 9c6304f..4a95d9c 100644
+index 9c6304f112b8fcde70bec5f9b8c1d1dc532b847c..4a95d9ced994a90d634390e603ca5d0c47266a92 100644
 --- a/net/ipv4/Kconfig
 +++ b/net/ipv4/Kconfig
 @@ -686,6 +686,37 @@ config TCP_CONG_BBR
@@ -433,7 +433,7 @@ index 9c6304f..4a95d9c 100644
  
 +config TCP_CONG_BBR2
 +	tristate "BBR2 TCP"
-+	default y
++	default n
 +	---help---
 +
 +	BBR2 TCP congestion control is a model-based congestion control
@@ -481,23 +481,22 @@ index 9c6304f..4a95d9c 100644
  
  endif
  
--config TCP_CONG_CUBIC
-+config TCP_CONG_BBR2
+ config TCP_CONG_CUBIC
  	tristate
  	depends on !TCP_CONG_ADVANCED
  	default y
-@@ -747,7 +784,8 @@ config DEFAULT_TCP_CONG
+@@ -747,7 +784,9 @@ config DEFAULT_TCP_CONG
  	default "dctcp" if DEFAULT_DCTCP
  	default "cdg" if DEFAULT_CDG
  	default "bbr" if DEFAULT_BBR
--	default "cubic"
 +	default "bbr2" if DEFAULT_BBR2
 +	default "bbr3" if DEFAULT_BBR3
+ 	default "cubic"
  
  config TCP_MD5SIG
  	bool "TCP: MD5 Signature Option support (RFC2385)"
 diff --git a/net/ipv4/Makefile b/net/ipv4/Makefile
-index 964ca27..6625835 100644
+index 337bd7c939434f56c1a4f8316985b8621e813c4f..b19f7a71a4ba5ab29cb70fe3f197f67baf069cda 100644
 --- a/net/ipv4/Makefile
 +++ b/net/ipv4/Makefile
 @@ -10,7 +10,7 @@ obj-y     := route.o inetpeer.o protocol.o \
@@ -519,7 +518,7 @@ index 964ca27..6625835 100644
  obj-$(CONFIG_TCP_CONG_CDG) += tcp_cdg.o
  obj-$(CONFIG_TCP_CONG_CUBIC) += tcp_cubic.o
 diff --git a/net/ipv4/proc.c b/net/ipv4/proc.c
-index 65dfa9d..f716bcc 100644
+index 65dfa9dffa889194ebf4dd77cab5e4d089e90c95..f716bcc03228bd816221adbd4c27c2b706dd53e2 100644
 --- a/net/ipv4/proc.c
 +++ b/net/ipv4/proc.c
 @@ -213,7 +213,6 @@ static const struct snmp_mib snmp4_net_list[] = {
@@ -531,7 +530,7 @@ index 65dfa9d..f716bcc 100644
  	SNMP_MIB_ITEM("TCPRenoReorder", LINUX_MIB_TCPRENOREORDER),
  	SNMP_MIB_ITEM("TCPTSReorder", LINUX_MIB_TCPTSREORDER),
 diff --git a/net/ipv4/sysctl_net_ipv4.c b/net/ipv4/sysctl_net_ipv4.c
-index 303f588..eba9375 100644
+index cbbb4bcaf2775378d13f189a673e4ab86803be3a..defcd9518484225c378aa996a704ee7756fccc2c 100644
 --- a/net/ipv4/sysctl_net_ipv4.c
 +++ b/net/ipv4/sysctl_net_ipv4.c
 @@ -26,6 +26,7 @@
@@ -672,7 +671,7 @@ index 303f588..eba9375 100644
  /* Update system visible IP port range */
  static void set_local_port_range(struct net *net, int range[2])
  {
-@@ -1238,6 +1358,12 @@ static __init int sysctl_ipv4_init(void)
+@@ -1247,6 +1367,12 @@ static __init int sysctl_ipv4_init(void)
  		return -ENOMEM;
  	}
  
@@ -686,10 +685,10 @@ index 303f588..eba9375 100644
  }
  
 diff --git a/net/ipv4/tcp.c b/net/ipv4/tcp.c
-index 339b75b..361c8a7 100644
+index 337053aff60686fa031bbca2ad2aa89bbb5b7418..741ae2a7be81f73667e6b82ee2219273ea8aeafa 100644
 --- a/net/ipv4/tcp.c
 +++ b/net/ipv4/tcp.c
-@@ -2595,8 +2595,6 @@ static int tcp_repair_options_est(struct sock *sk,
+@@ -2607,8 +2607,6 @@ static int tcp_repair_options_est(struct sock *sk,
  				return -EINVAL;
  
  			tp->rx_opt.sack_ok |= TCP_SACK_SEEN;
@@ -699,7 +698,7 @@ index 339b75b..361c8a7 100644
  		case TCPOPT_TIMESTAMP:
  			if (opt.opt_val != 0)
 diff --git a/net/ipv4/tcp_bbr.c b/net/ipv4/tcp_bbr.c
-index 24e1c29..fbb0a4b 100644
+index 24e1c29248b231752d8181a2216a0973370e6c9d..fbb0a4b5e6e668f853883b89a34ca51bec4be4da 100644
 --- a/net/ipv4/tcp_bbr.c
 +++ b/net/ipv4/tcp_bbr.c
 @@ -292,25 +292,40 @@ static void bbr_set_pacing_rate(struct sock *sk, u32 bw, int gain)
@@ -764,7 +763,7 @@ index 24e1c29..fbb0a4b 100644
  };
 diff --git a/net/ipv4/tcp_bbr2.c b/net/ipv4/tcp_bbr2.c
 new file mode 100644
-index 0000000..548e53b
+index 0000000000000000000000000000000000000000..548e53b97c92e34ab37cbd28787ca97ea5ca36a0
 --- /dev/null
 +++ b/net/ipv4/tcp_bbr2.c
 @@ -0,0 +1,2617 @@
@@ -3387,7 +3386,7 @@ index 0000000..548e53b
 +MODULE_DESCRIPTION("TCP BBR (Bottleneck Bandwidth and RTT)");
 diff --git a/net/ipv4/tcp_bbr3.c b/net/ipv4/tcp_bbr3.c
 new file mode 100644
-index 0000000..ae89f11
+index 0000000000000000000000000000000000000000..ae89f11625c1f744a379202941c56035a0a7e2ec
 --- /dev/null
 +++ b/net/ipv4/tcp_bbr3.c
 @@ -0,0 +1,2417 @@
@@ -5809,7 +5808,7 @@ index 0000000..ae89f11
 +MODULE_DESCRIPTION("TCP BBR (Bottleneck Bandwidth and RTT)");
 +MODULE_VERSION(__stringify(BBR_VERSION));
 diff --git a/net/ipv4/tcp_dctcp.c b/net/ipv4/tcp_dctcp.c
-index ff720fc..8ba62fd 100644
+index ff720fc6d88fb379268d78ec316b6ac39382c387..8ba62fdb036e31cafec340167996c0e81844250a 100644
 --- a/net/ipv4/tcp_dctcp.c
 +++ b/net/ipv4/tcp_dctcp.c
 @@ -44,6 +44,7 @@
@@ -5893,7 +5892,7 @@ index ff720fc..8ba62fd 100644
  		dctcp_react_to_loss(sk);
 diff --git a/net/ipv4/tcp_dctcp.h b/net/ipv4/tcp_dctcp.h
 new file mode 100644
-index 0000000..d69a77c
+index 0000000000000000000000000000000000000000..d69a77cbd0c75fb6562ba1970ed0bc552b2570b1
 --- /dev/null
 +++ b/net/ipv4/tcp_dctcp.h
 @@ -0,0 +1,40 @@
@@ -5938,7 +5937,7 @@ index 0000000..d69a77c
 +
 +#endif
 diff --git a/net/ipv4/tcp_input.c b/net/ipv4/tcp_input.c
-index e392eb3..fb6c761 100644
+index e392eb3e005949f1f3fa7670caf11903d844b608..fb6c761adcd2e7de72dcb5e597efbccf0eb6295d 100644
 --- a/net/ipv4/tcp_input.c
 +++ b/net/ipv4/tcp_input.c
 @@ -369,7 +369,7 @@ static void __tcp_ecn_check_ce(struct sock *sk, const struct sk_buff *skb)
@@ -6179,7 +6178,7 @@ index e392eb3..fb6c761 100644
  	tcp_rate_gen(sk, delivered, lost, is_sack_reneg, sack_state.rate);
  	tcp_cong_control(sk, ack, delivered, flag, sack_state.rate);
  	tcp_xmit_recovery(sk, rexmit);
-@@ -3927,7 +3916,7 @@ no_queue:
+@@ -3927,7 +3916,7 @@ static int tcp_ack(struct sock *sk, const struct sk_buff *skb, int flag)
  		tcp_ack_probe(sk);
  
  	if (tp->tlp_high_seq)
@@ -6212,7 +6211,7 @@ index e392eb3..fb6c761 100644
  		tcp_initialize_rcv_mss(sk);
  
 diff --git a/net/ipv4/tcp_ipv4.c b/net/ipv4/tcp_ipv4.c
-index ad59f8b..f2468a4 100644
+index d4ba775cb90265bcf48c875ad66d283504cbcf34..8596fbdebafe15327e11f556aa410463fd73b141 100644
 --- a/net/ipv4/tcp_ipv4.c
 +++ b/net/ipv4/tcp_ipv4.c
 @@ -2639,6 +2639,7 @@ static void __net_exit tcp_sk_exit(struct net *net)
@@ -6236,7 +6235,7 @@ index ad59f8b..f2468a4 100644
  fail:
  	tcp_sk_exit(net);
 diff --git a/net/ipv4/tcp_metrics.c b/net/ipv4/tcp_metrics.c
-index 1f80b54..fcd1818 100644
+index 1f80b54976ab9f7cf18ff2dd6e8b2bd9509bed07..fcd18182b616d5bba5ae37566b911aab58a1013b 100644
 --- a/net/ipv4/tcp_metrics.c
 +++ b/net/ipv4/tcp_metrics.c
 @@ -491,10 +491,8 @@ void tcp_init_metrics(struct sock *sk)
@@ -6252,7 +6251,7 @@ index 1f80b54..fcd1818 100644
  	crtt = tcp_metric_get(tm, TCP_METRIC_RTT);
  	rcu_read_unlock();
 diff --git a/net/ipv4/tcp_minisocks.c b/net/ipv4/tcp_minisocks.c
-index 055f8e7..20cb28e 100644
+index 055f8e75e9e684465483d51a5a30d9c760a81bf8..20cb28ec99f18494955d67b77364851bb0c370c5 100644
 --- a/net/ipv4/tcp_minisocks.c
 +++ b/net/ipv4/tcp_minisocks.c
 @@ -402,6 +402,8 @@ void tcp_ca_openreq_child(struct sock *sk, const struct dst_entry *dst)
@@ -6277,7 +6276,7 @@ index 055f8e7..20cb28e 100644
  		newtp->rcv_ssthresh = req->rsk_rcv_wnd;
  		newtp->rcv_wnd = req->rsk_rcv_wnd;
 diff --git a/net/ipv4/tcp_output.c b/net/ipv4/tcp_output.c
-index c95849b..cc8dc14 100644
+index c95849b839c9ae3bae1438d87072497c76668815..cc8dc145d62db712730fc2c90c059abf945e53f8 100644
 --- a/net/ipv4/tcp_output.c
 +++ b/net/ipv4/tcp_output.c
 @@ -70,9 +70,8 @@ void tcp_mstamp_refresh(struct tcp_sock *tp)
@@ -6414,7 +6413,7 @@ index c95849b..cc8dc14 100644
  {
 diff --git a/net/ipv4/tcp_plb.c b/net/ipv4/tcp_plb.c
 new file mode 100644
-index 0000000..68995e3
+index 0000000000000000000000000000000000000000..68995e3b5eda6b006a3af8488dda2698ef2cf632
 --- /dev/null
 +++ b/net/ipv4/tcp_plb.c
 @@ -0,0 +1,103 @@
@@ -6522,7 +6521,7 @@ index 0000000..68995e3
 +}
 +EXPORT_SYMBOL_GPL(tcp_plb_update_state_upon_rto);
 diff --git a/net/ipv4/tcp_rate.c b/net/ipv4/tcp_rate.c
-index 205e5ea..180881c 100644
+index 205e5ea5539d0f71e473107b474f3a6efca1a341..180881cce0a3db3bcce4c2221f0ed703912060af 100644
 --- a/net/ipv4/tcp_rate.c
 +++ b/net/ipv4/tcp_rate.c
 @@ -33,6 +33,24 @@
