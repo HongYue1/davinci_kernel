@@ -78,6 +78,14 @@ if [ "$ROM_IMPORT" != "pixelos" ]; then
     apply_patches "scripts/goodies/patches/sched-overhead/$ROM_IMPORT.patch"
 fi
 
+# memlat: one parallel IPI per busy CPU instead of one synchronous IPI per
+# perf event (LOS and DerpFest share the stock CAF driver; crDroid and
+# PixelOS carry a different, already optimised version)
+if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
+    echo "-- Applying memlat parallel counter read patch..."
+    apply_patches "scripts/goodies/patches/memlat/common.patch"
+fi
+
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
