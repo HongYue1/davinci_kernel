@@ -1,0 +1,9 @@
+# Scripts and patches must reach Linux runners with LF endings, whatever the
+# checkout platform (core.autocrlf on Windows turned them into CRLF).
+* text=auto eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+# Patches are applied byte for byte: never touch their line endings.
+*.patch -text
+*.jpg binary
+*.png binary
