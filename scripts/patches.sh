@@ -115,3 +115,7 @@ sed -i '$ a\KBUILD_CFLAGS += -mcpu=cortex-a76+crc+crypto -mtune=cortex-a76 -marc
 # F2FS IO timeout
 echo "-- Fixing F2FS IO timeout..."
 sed -i 's/#define\tDEFAULT_IO_TIMEOUT\t(msecs_to_jiffies(1))/#define\tDEFAULT_IO_TIMEOUT\t(msecs_to_jiffies(6))/' fs/f2fs/f2fs.h
+
+# Goodix GTX8 debug tools (/dev/gtp_tools): unused by the ROMs, GTP_SEND_CONFIG
+# copies a user length into a 1024-byte buffer (heap overflow from root)
+echo "CONFIG_TOUCHSCREEN_GOODIX_GTX8_TOOLS=n" >> $MAIN_DEFCONFIG
