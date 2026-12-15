@@ -145,6 +145,21 @@ if [ "$ROM_IMPORT" = "pixelos" ]; then
     apply_patches scripts/goodies/patches/security/pixelos/*.patch
 fi
 
+# f2fs: stop the discard thread from waking every 50 ms on nearly full storage
+# when nothing is queued (upstream 2d721e608ca4; PixelOS already has it).
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying f2fs discard thread wakeup fix..."
+    apply_patches "scripts/goodies/patches/f2fs/discard-wakeups.patch"
+fi
+
+# Casefolded dcache lookups: exact byte match before the UTF-8 casefold compare
+echo "-- Applying casefold exact-match fast path..."
+if [ "$ROM_IMPORT" = "pixelos" ]; then
+    apply_patches "scripts/goodies/patches/fs/casefold-exact-match-pixelos.patch"
+else
+    apply_patches "scripts/goodies/patches/fs/casefold-exact-match.patch"
+fi
+
 echo "-- Applying adsprpc map lifetime fixes..."
 if [ "$ROM_IMPORT" = "pixelos" ]; then
     apply_patches "scripts/goodies/patches/adsprpc/pixelos.patch"

@@ -1,0 +1,29 @@
+Subject: [PATCH] libfs: attempt exact-match comparison first during casefolded lookup (LineageOS/DerpFest/crDroid)
+
+Backport of the mainline change that makes generic_ci_d_compare() try a
+plain case-sensitive comparison before utf8_strncasecmp(): an exact byte
+match is also a case-insensitive match, and it covers almost every lookup
+in casefolded directories (Android's emulated storage), which otherwise
+pay a full UTF-8 casefold for each dcache hit.
+
+---
+--- a/fs/libfs.c
++++ b/fs/libfs.c
+@@ -1261,6 +1261,17 @@
+ 	char strbuf[DNAME_INLINE_LEN];
+ 	int ret;
+ 
++	/*
++	 * Attempt a case-sensitive match first. It is cheaper and
++	 * should cover most lookups, including all the sane
++	 * applications that expect a case-sensitive filesystem.
++	 *
++	 * This comparison is safe under RCU because the caller
++	 * guarantees the consistency between str and len.
++	 */
++	if (len == name->len && !memcmp(str, name->name, len))
++		return 0;
++
+ 	if (!inode || !needs_casefold(inode))
+ 		goto fallback;
+ 
