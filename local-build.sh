@@ -89,6 +89,8 @@ git init -q "$AK"
 git -C "$AK" fetch -q --depth 1 https://github.com/Drsexo/AnyKernel3 "${ANYKERNEL3_REF:-HEAD}"
 git -C "$AK" checkout -q FETCH_HEAD
 rm -rf "$AK/.git"
+# Nebula flash steps overlay
+sed "s/@NEBULA_ROM@/$ROM/" "$HERE/ak3/anykernel.sh" > "$AK/anykernel.sh"
 cp "$IMG" "$AK/"
 printf '\nBuild timestamp: %s\n' "$(date +%s)" >> "$AK/banner"
 SUFFIX=""

@@ -267,6 +267,9 @@ jobs:
           git -C AnyKernel3 fetch -q --depth 1 https://github.com/Drsexo/AnyKernel3 "$ANYKERNEL3_REF"
           git -C AnyKernel3 checkout -q FETCH_HEAD
           rm -rf AnyKernel3/.git
+          # Nebula flash steps (backup, kernel-only flash, readback check)
+          sed 's/@NEBULA_ROM@/${{ matrix.rom }}/' ak3/anykernel.sh > AnyKernel3/anykernel.sh
+          grep -q '^NEBULA_ROM=${{ matrix.rom }};' AnyKernel3/anykernel.sh || { echo "Fatal: ak3 overlay not applied"; exit 1; }
           cp android_kernel_xiaomi_sm6150/out/arch/arm64/boot/Image.gz AnyKernel3/
           sed -i '$a \\nBuild timestamp: ${{ steps.ts.outputs.TIME }}' AnyKernel3/banner
 
