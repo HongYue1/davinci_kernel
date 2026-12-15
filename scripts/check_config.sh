@@ -58,7 +58,7 @@ for opt in $(printf '%s\n' "${!want[@]}" | sort); do
     [ "$w" = "$got" ] && continue
     msg="$opt: wanted $w, got $got"
     # An option no Kconfig defines is a request for another kernel version.
-    if ! grep -rqsE --include='Kconfig*' "^[[:space:]]*(menu)?config[[:space:]]+${opt#CONFIG_}[[:space:]]*$" . ; then
+    if ! grep -rqsE --include='Kconfig*' --exclude-dir=out --exclude-dir=clang --exclude-dir=.git "^[[:space:]]*(menu)?config[[:space:]]+${opt#CONFIG_}[[:space:]]*$" . ; then
         echo "$msg (no such symbol in this tree)" >> "$REPORT"
         echo "-- Config note: $opt does not exist in this tree"
         continue

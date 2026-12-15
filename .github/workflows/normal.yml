@@ -243,8 +243,9 @@ jobs:
           if [ -d "$PWD/AnyKernel3" ]; then
             rm -rf AnyKernel3
           fi
-          git clone https://github.com/Drsexo/AnyKernel3 AnyKernel3
-          git -C AnyKernel3 checkout -q "$ANYKERNEL3_REF"
+          git init -q AnyKernel3
+          git -C AnyKernel3 fetch -q --depth 1 https://github.com/Drsexo/AnyKernel3 "$ANYKERNEL3_REF"
+          git -C AnyKernel3 checkout -q FETCH_HEAD
           rm -rf AnyKernel3/.git
           cp android_kernel_xiaomi_sm6150/out/arch/arm64/boot/Image.gz AnyKernel3/
           sed -i '$a \\nBuild timestamp: ${{ steps.ts.outputs.TIME }}' AnyKernel3/banner
