@@ -3,6 +3,13 @@ name: Testing Kernel Build
 on:
   workflow_dispatch:
     inputs:
+      bore_variant:
+        description: 'BORE scheduler variant (hybrid = in-repo port, 510 = BORE 5.1.0)'
+        type: choice
+        options:
+          - hybrid
+          - '510'
+        default: hybrid
       build_lineageos:
         description: 'Build LineageOS'
         type: boolean
@@ -135,6 +142,8 @@ jobs:
           key: neutron-clang-clean-${{ steps.neutron_tag.outputs.tag }}
 
       - name: Compile the kernel
+        env:
+          BORE_VARIANT: ${{ inputs.bore_variant || 'hybrid' }}
         run: |
           echo "Starting to compile..."
           cd android_kernel_xiaomi_sm6150/
@@ -238,7 +247,9 @@ jobs:
 
       - name: Pack kernel with AnyKernel3
         run: |
-          ZIPNAME="Nebula-${{ matrix.display }}-davinci-BakaSU-${{ steps.ts.outputs.DATE }}.zip"
+          VARIANT="${{ inputs.bore_variant || 'hybrid' }}"
+          if [ "$VARIANT" = "hybrid" ]; then SUFFIX=""; else SUFFIX="-bore$VARIANT"; fi
+          ZIPNAME="Nebula-${{ matrix.display }}-davinci-BakaSU$SUFFIX-${{ steps.ts.outputs.DATE }}.zip"
           cd AnyKernel3
           zip -rq9 "../$ZIPNAME" ./*
           cd ..
