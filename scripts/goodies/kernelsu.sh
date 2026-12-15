@@ -52,6 +52,9 @@ echo "-- Applying SUSFS patch to the kernel source..."
 # The SUSFS patch is known to need fuzz on these trees; the fix-ups below repair
 # the hunks fuzz misplaces, so it keeps PATCH_FUZZ but never STRICT_PATCHES.
 STRICT_PATCHES=0 apply_patches "$SUSFS_PATCH"
+# Its readdir hooks look up every entry's inode before checking the caller's
+# uid; check the uid first (same result, no lookup for system processes).
+apply_patches "scripts/goodies/patches/susfs/readdir-app-uid-precheck.patch"
 echo "CONFIG_KSU_SUSFS=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> $MAIN_DEFCONFIG

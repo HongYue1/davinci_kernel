@@ -1,0 +1,64 @@
+susfs: skip the readdir inode lookup for non-app uids
+
+The SUSFS readdir hooks look up the inode of every directory entry
+(ilookup) and then ask susfs_is_inode_sus_path(), which returns false
+right away unless the caller has an app uid. Check the uid first, so
+system processes (system_server, installd, vold, init) stop paying an
+inode hash lookup per entry. Applied on top of the SUSFS patch; the
+result is unchanged.
+
+---
+diff --git a/fs/readdir.c b/fs/readdir.c
+index ba2055d8f..3da54e2ee 100644
+--- a/fs/readdir.c
++++ b/fs/readdir.c
+@@ -156,6 +156,9 @@ static int fillonedir(struct dir_context *ctx, const char *name, int namlen,
+ 		return -EOVERFLOW;
+ 	}
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	/* sus paths are only hidden from app uids: skip the inode lookup otherwise */
++	if (!susfs_is_current_app_uid())
++		goto orig_flow;
+ 	inode = ilookup(buf->sb, ino);
+ 	if (!inode) {
+ 		goto orig_flow;
+@@ -267,6 +270,9 @@ static int filldir(struct dir_context *ctx, const char *name, int namlen,
+ 			goto efault;
+ 	}
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	/* sus paths are only hidden from app uids: skip the inode lookup otherwise */
++	if (!susfs_is_current_app_uid())
++		goto orig_flow;
+ 	inode = ilookup(buf->sb, ino);
+ 	if (!inode) {
+ 		goto orig_flow;
+@@ -372,6 +378,9 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
+ 			goto efault;
+ 	}
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	/* sus paths are only hidden from app uids: skip the inode lookup otherwise */
++	if (!susfs_is_current_app_uid())
++		goto orig_flow;
+ 	inode = ilookup(buf->sb, ino);
+ 	if (!inode) {
+ 		goto orig_flow;
+@@ -483,6 +492,9 @@ static int compat_fillonedir(struct dir_context *ctx, const char *name,
+ 		return -EOVERFLOW;
+ 	}
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	/* sus paths are only hidden from app uids: skip the inode lookup otherwise */
++	if (!susfs_is_current_app_uid())
++		goto orig_flow;
+ 	inode = ilookup(buf->sb, ino);
+ 	if (!inode) {
+ 		goto orig_flow;
+@@ -585,6 +597,9 @@ static int compat_filldir(struct dir_context *ctx, const char *name, int namlen,
+ 			goto efault;
+ 	}
+ #ifdef CONFIG_KSU_SUSFS_SUS_PATH
++	/* sus paths are only hidden from app uids: skip the inode lookup otherwise */
++	if (!susfs_is_current_app_uid())
++		goto orig_flow;
+ 	inode = ilookup(buf->sb, ino);
+ 	if (!inode) {
+ 		goto orig_flow;
