@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Swami Reddy Reddy <quic_swamired@quicinc.com>
+Date: Wed, 24 Jul 2024 18:53:36 +0530
+Subject: [PATCH 21/25] msm: camera: sensor: TOCTOU error handling
+
+- Change to dereference s_ctrl only after proper
+  NULL Dereference Check.
+
+CRs-Fixed: 3875406
+Change-Id: I8e2c717b22efff2a7d6503d38c048e30eff230da
+Signed-off-by: Swami Reddy Reddy <quic_swamired@quicinc.com>
+---
+ .../msm/ais/cam_sensor_module/cam_sensor/cam_sensor_core.c | 6 ++++--
+ .../camera/cam_sensor_module/cam_sensor/cam_sensor_core.c  | 7 ++++---
+ 2 files changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/media/platform/msm/ais/cam_sensor_module/cam_sensor/cam_sensor_core.c b/drivers/media/platform/msm/ais/cam_sensor_module/cam_sensor/cam_sensor_core.c
+index 3b2b6df2c..6968f063d 100644
+--- a/drivers/media/platform/msm/ais/cam_sensor_module/cam_sensor/cam_sensor_core.c
++++ b/drivers/media/platform/msm/ais/cam_sensor_module/cam_sensor/cam_sensor_core.c
+@@ -1,4 +1,5 @@
+ /* Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
++ * Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 and
+@@ -827,13 +828,14 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
+ {
+ 	int rc = 0;
+ 	struct cam_control *cmd = (struct cam_control *)arg;
+-	struct cam_sensor_power_ctrl_t *power_info =
+-		&s_ctrl->sensordata->power_info;
++	struct cam_sensor_power_ctrl_t *power_info = NULL;
+ 	if (!s_ctrl || !arg) {
+ 		CAM_ERR(CAM_SENSOR, "s_ctrl is NULL");
+ 		return -EINVAL;
+ 	}
+ 
++	power_info = &s_ctrl->sensordata->power_info;
++
+ 	if (cmd->op_code != CAM_SENSOR_PROBE_CMD) {
+ 		if (cmd->handle_type != CAM_HANDLE_USER_POINTER) {
+ 			CAM_ERR(CAM_SENSOR, "Invalid handle type: %d",
+diff --git a/drivers/media/platform/msm/camera/cam_sensor_module/cam_sensor/cam_sensor_core.c b/drivers/media/platform/msm/camera/cam_sensor_module/cam_sensor/cam_sensor_core.c
+index 5b16ffdb1..303986b42 100644
+--- a/drivers/media/platform/msm/camera/cam_sensor_module/cam_sensor/cam_sensor_core.c
++++ b/drivers/media/platform/msm/camera/cam_sensor_module/cam_sensor/cam_sensor_core.c
+@@ -1,5 +1,5 @@
+ /* Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+- * Copyright (c) 2021 Qualcomm Innovation Center, Inc. All rights reserved.
++ * Copyright (c) 2021, 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 and
+@@ -795,13 +795,14 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
+ {
+ 	int rc = 0;
+ 	struct cam_control *cmd = (struct cam_control *)arg;
+-	struct cam_sensor_power_ctrl_t *power_info =
+-		&s_ctrl->sensordata->power_info;
++	struct cam_sensor_power_ctrl_t *power_info = NULL;
+ 	if (!s_ctrl || !arg) {
+ 		CAM_ERR(CAM_SENSOR, "s_ctrl is NULL");
+ 		return -EINVAL;
+ 	}
+ 
++	power_info = &s_ctrl->sensordata->power_info;
++
+ 	if (cmd->op_code != CAM_SENSOR_PROBE_CMD) {
+ 		if (cmd->handle_type != CAM_HANDLE_USER_POINTER) {
+ 			CAM_ERR(CAM_SENSOR, "Invalid handle type: %d",

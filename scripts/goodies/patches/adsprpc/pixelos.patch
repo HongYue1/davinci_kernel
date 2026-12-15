@@ -1,5 +1,5 @@
 From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
-Subject: [PATCH] msm: adsprpc: backport two Qualcomm map lifetime fixes (PixelOS)
+Subject: [PATCH] msm: adsprpc: backport two Qualcomm map lifetime fixes (PixelOS, after security/pixelos)
 
 Backport of two CLO fixes that never reached the sm6150 4.14 trees
 (taken from the msm-4.19 dsp driver):
@@ -18,7 +18,7 @@ Backport of two CLO fixes that never reached the sm6150 4.14 trees
 ---
 --- a/drivers/char/adsprpc.c
 +++ b/drivers/char/adsprpc.c
-@@ -632,6 +632,11 @@
+@@ -634,6 +634,11 @@
  
  	if ((va + len) < va)
  		return -EOVERFLOW;
@@ -30,9 +30,9 @@ Backport of two CLO fixes that never reached the sm6150 4.14 trees
  	hlist_for_each_entry_safe(map, n, &fl->maps, hn) {
  		if (va >= map->va &&
  			va + len <= map->va + map->len &&
-@@ -747,9 +752,11 @@
- 		map->refs--;
- 		if (!map->refs && !map->ctx_refs)
+@@ -754,9 +759,11 @@
+ 			map->refs--;
+ 		if (!map->refs)
  			hlist_del_init(&map->hn);
 -		spin_unlock(&me->hlock);
 -		if (map->refs > 0)
@@ -42,5 +42,5 @@ Backport of two CLO fixes that never reached the sm6150 4.14 trees
 +		}
 +		spin_unlock(&me->hlock);
  	} else {
- 		map->refs--;
- 		if (!map->refs && !map->ctx_refs)
+ 		if (map->refs)
+ 			map->refs--;

@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lee Jones <joneslee@google.com>
+Date: Wed, 18 Jan 2023 15:49:24 +0000
+Subject: [PATCH 24/25] ANDROID: usb: f_accessory: Check buffer size when
+ initialised  via composite
+
+When communicating with accessory devices via USBFS, the initialisation
+call-stack looks like:
+
+  ConfigFS > Gadget ConfigFS > UDC > Gadget ConfigFS > Composite
+
+Eventually ending up in composite_dev_prepare() where memory for the
+data buffer is allocated and initialised.  The default size used for the
+allocation is USB_COMP_EP0_BUFSIZ (4k).  When handling bulk transfers,
+acc_ctrlrequest() needs to be able to handle buffers up to
+BULK_BUFFER_SIZE (16k).  Instead of adding new generic attributes to
+'struct usb_request' to track the size of the allocated buffer, we can
+simply split off the affected thread of execution to travel via a
+knowledgeable abstracted function acc_ctrlrequest_composite() where we
+can complete the necessary specific checks.
+
+Bug: 264029575
+Signed-off-by: Lee Jones <joneslee@google.com>
+Change-Id: Ia1280f85499621d3fa57f7262b4a2c80f4be7773
+Signed-off-by: Lee Jones <joneslee@google.com>
+
+[refreshed for PixelOS configfs.c include context; from LineageOS 2021317cc8a9]
+---
+ drivers/usb/gadget/configfs.c             |  4 ++--
+ drivers/usb/gadget/function/f_accessory.c | 20 ++++++++++++++++++++
+ 2 files changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/gadget/configfs.c b/drivers/usb/gadget/configfs.c
+index dcab48f22..007d0fa40 100644
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -20,7 +20,7 @@
+ #endif
+ 
+ #ifdef CONFIG_USB_CONFIGFS_F_ACC
+-extern int acc_ctrlrequest(struct usb_composite_dev *cdev,
++extern int acc_ctrlrequest_composite(struct usb_composite_dev *cdev,
+ 				const struct usb_ctrlrequest *ctrl);
+ void acc_disconnect(void);
+ #endif
+@@ -1683,7 +1683,7 @@ static int android_setup(struct usb_gadget *gadget,
+ 
+ #ifdef CONFIG_USB_CONFIGFS_F_ACC
+ 	if (value < 0)
+-		value = acc_ctrlrequest(cdev, c);
++		value = acc_ctrlrequest_composite(cdev, c);
+ #endif
+ 
+ 	if (value < 0)
+diff --git a/drivers/usb/gadget/function/f_accessory.c b/drivers/usb/gadget/function/f_accessory.c
+index 61c7177bc..e86f00d3b 100644
+--- a/drivers/usb/gadget/function/f_accessory.c
++++ b/drivers/usb/gadget/function/f_accessory.c
+@@ -1010,6 +1010,26 @@ int acc_ctrlrequest(struct usb_composite_dev *cdev,
+ }
+ EXPORT_SYMBOL_GPL(acc_ctrlrequest);
+ 
++int acc_ctrlrequest_composite(struct usb_composite_dev *cdev,
++			      const struct usb_ctrlrequest *ctrl)
++{
++	u16 w_length = le16_to_cpu(ctrl->wLength);
++
++	if (w_length > USB_COMP_EP0_BUFSIZ) {
++		if (ctrl->bRequestType & USB_DIR_IN) {
++			/* Cast away the const, we are going to overwrite on purpose. */
++			__le16 *temp = (__le16 *)&ctrl->wLength;
++
++			*temp = cpu_to_le16(USB_COMP_EP0_BUFSIZ);
++			w_length = USB_COMP_EP0_BUFSIZ;
++		} else {
++			return -EINVAL;
++		}
++	}
++	return acc_ctrlrequest(cdev, ctrl);
++}
++EXPORT_SYMBOL_GPL(acc_ctrlrequest_composite);
++
+ static int
+ __acc_function_bind(struct usb_configuration *c,
+ 			struct usb_function *f, bool configfs)

@@ -60,6 +60,15 @@ apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 echo "-- Applying kgsl high-prio workqueue and CVE-2021-1905 patch..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
+# PixelOS lags LineageOS on vendor security fixes for the same SoC (adsprpc
+# CVE-2024-43047, kgsl, smcinvoke, npu, Wi-Fi, audio DSP, camera, usb;,
+# #43). Refreshed LOS commits; already-present ones are skipped. Must run before
+# the adsprpc fixes below, whose pixelos.patch is made on top of this series.
+if [ "$ROM_IMPORT" = "pixelos" ]; then
+    echo "-- Applying PixelOS vendor security backports..."
+    apply_patches scripts/goodies/patches/security/pixelos/*.patch
+fi
+
 echo "-- Applying adsprpc map lifetime fixes..."
 if [ "$ROM_IMPORT" = "pixelos" ]; then
     apply_patches "scripts/goodies/patches/adsprpc/pixelos.patch"

@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Scott Bauer <sbauer@qti.qualcomm.com>
+Date: Mon, 19 Jan 2026 18:17:04 +0530
+Subject: [PATCH 10/10] kgsl: Prevent sign extension on alignments
+
+Currently we allow alignments from userland which
+eventually can be sign extended which cause havoc
+down in the memory management routines. Fix the
+issue by changing the return type of
+kgsl_memdesc_get_align in case we use it differently
+in the future and expliticly start with a unsigned
+type for bit shifts.
+
+Change-Id: I03ad7e260434a5b5a3ea08c006128bc59cbcd617
+Signed-off-by: Scott Bauer <sbauer@qti.qualcomm.com>
+Signed-off-by: Anagha K J <akulambi@qti.qualcomm.com>
+Signed-off-by: Sushmita Gollena <sgollena@qti.qualcomm.com>
+
+[refreshed for PixelOS sm6150, which keeps the CAF memdesc.pad_to
+VA padding: kgsl_get_align() is max()ed with pad_to; from LineageOS
+e3254f5f34f3]
+---
+ drivers/gpu/msm/kgsl.c           | 29 ++++++++++++++++-------------
+ drivers/gpu/msm/kgsl.h           |  3 +++
+ drivers/gpu/msm/kgsl_debugfs.c   |  2 +-
+ drivers/gpu/msm/kgsl_iommu.c     |  3 +--
+ drivers/gpu/msm/kgsl_sharedmem.h |  2 +-
+ 5 files changed, 22 insertions(+), 17 deletions(-)
+
+diff --git a/drivers/gpu/msm/kgsl.c b/drivers/gpu/msm/kgsl.c
+index 66bacbfab..5e55aafac 100644
+--- a/drivers/gpu/msm/kgsl.c
++++ b/drivers/gpu/msm/kgsl.c
+@@ -4660,27 +4660,30 @@ static unsigned long _search_range(struct kgsl_process_private *private,
+ 	return result;
+ }
+ 
++unsigned long kgsl_get_align(struct kgsl_memdesc *memdesc)
++{
++	u32 bit = kgsl_memdesc_get_align(memdesc);
++
++	if (bit >= ilog2(SZ_2M))
++		return SZ_2M;
++	else if (bit >= ilog2(SZ_1M))
++		return SZ_1M;
++	else if (bit >= ilog2(SZ_64K))
++		return SZ_64K;
++
++	return PAGE_SIZE;
++}
++
+ static unsigned long _get_svm_area(struct kgsl_process_private *private,
+ 		struct kgsl_mem_entry *entry, unsigned long hint,
+ 		unsigned long len, unsigned long flags)
+ {
+ 	uint64_t start, end;
+-	int align_shift = kgsl_memdesc_get_align(&entry->memdesc);
+-	uint64_t align;
++	uint64_t align = max_t(uint64_t, kgsl_get_align(&entry->memdesc),
++			entry->memdesc.pad_to);
+ 	unsigned long result;
+ 	unsigned long addr;
+ 
+-	if (align_shift >= ilog2(SZ_2M))
+-		align = SZ_2M;
+-	else if (align_shift >= ilog2(SZ_1M))
+-		align = SZ_1M;
+-	else if (align_shift >= ilog2(SZ_64K))
+-		align = SZ_64K;
+-	else
+-		align = SZ_4K;
+-
+-	align = max_t(uint64_t, align, entry->memdesc.pad_to);
+-
+ 	/* get the GPU pagetable's SVM range */
+ 	if (kgsl_mmu_svm_range(private->pagetable, &start, &end,
+ 				entry->memdesc.flags))
+diff --git a/drivers/gpu/msm/kgsl.h b/drivers/gpu/msm/kgsl.h
+index b46e85325..357981c74 100644
+--- a/drivers/gpu/msm/kgsl.h
++++ b/drivers/gpu/msm/kgsl.h
+@@ -475,6 +475,9 @@ struct kgsl_mem_entry *gpumem_alloc_entry(struct kgsl_device_private *dev_priv,
+ 				uint64_t size, uint64_t flags);
+ long gpumem_free_entry(struct kgsl_mem_entry *entry);
+ 
++/* Helper functions */
++unsigned long kgsl_get_align(struct kgsl_memdesc *memdesc);
++
+ static inline int kgsl_gpuaddr_in_memdesc(const struct kgsl_memdesc *memdesc,
+ 				uint64_t gpuaddr, uint64_t size)
+ {
+diff --git a/drivers/gpu/msm/kgsl_debugfs.c b/drivers/gpu/msm/kgsl_debugfs.c
+index 1741a2668..25e3ff36b 100644
+--- a/drivers/gpu/msm/kgsl_debugfs.c
++++ b/drivers/gpu/msm/kgsl_debugfs.c
+@@ -111,7 +111,7 @@ static const char *memtype_str(int memtype)
+ 
+ static char get_alignflag(const struct kgsl_memdesc *m)
+ {
+-	int align = kgsl_memdesc_get_align(m);
++	u32 align = kgsl_memdesc_get_align(m);
+ 
+ 	if (align >= ilog2(SZ_1M))
+ 		return 'L';
+diff --git a/drivers/gpu/msm/kgsl_iommu.c b/drivers/gpu/msm/kgsl_iommu.c
+index d12e0932f..fa3aaf4ab 100644
+--- a/drivers/gpu/msm/kgsl_iommu.c
++++ b/drivers/gpu/msm/kgsl_iommu.c
+@@ -2579,8 +2579,7 @@ static int kgsl_iommu_get_gpuaddr(struct kgsl_pagetable *pagetable,
+ 
+ 	size = kgsl_memdesc_footprint(memdesc);
+ 
+-	align = max_t(uint64_t, 1 << kgsl_memdesc_get_align(memdesc),
+-			memdesc->pad_to);
++	align = max_t(uint64_t, kgsl_get_align(memdesc), memdesc->pad_to);
+ 
+ 	if (memdesc->flags & KGSL_MEMFLAGS_FORCE_32BIT) {
+ 		start = pt->compat_va_start;
+diff --git a/drivers/gpu/msm/kgsl_sharedmem.h b/drivers/gpu/msm/kgsl_sharedmem.h
+index 304598439..28bb8652e 100644
+--- a/drivers/gpu/msm/kgsl_sharedmem.h
++++ b/drivers/gpu/msm/kgsl_sharedmem.h
+@@ -92,7 +92,7 @@ struct page *kgsl_alloc_secure_page(void);
+  *
+  * Returns the alignment requested, as power of 2 exponent.
+  */
+-static inline int
++static inline u32
+ kgsl_memdesc_get_align(const struct kgsl_memdesc *memdesc)
+ {
+ 	return MEMFLAGS(memdesc->flags, KGSL_MEMALIGN_MASK,

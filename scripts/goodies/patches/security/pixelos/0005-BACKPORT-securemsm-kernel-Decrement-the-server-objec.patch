@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nishant Pandey <quic_nishpand@quicinc.com>
+Date: Sun, 21 Jul 2024 23:09:47 -0700
+Subject: [PATCH 05/10] BACKPORT: securemsm-kernel: Decrement the server object
+ ref count in mutex context
+
+Decrement the smcinvoke server object refcount in mutex context
+so that we never get an object which is being freed.
+
+Change-Id: I524a58d68c51ef0bec39039915d3d7f88b0c60b2
+Signed-off-by: Nishant Pandey <quic_nishpand@quicinc.com>
+---
+ drivers/soc/qcom/smcinvoke.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/soc/qcom/smcinvoke.c b/drivers/soc/qcom/smcinvoke.c
+index 4f8d70fd7..7e6e3057f 100644
+--- a/drivers/soc/qcom/smcinvoke.c
++++ b/drivers/soc/qcom/smcinvoke.c
+@@ -2,7 +2,7 @@
+  * SMC Invoke driver
+  *
+  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
++ * Copyright (c) 2022, 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 and
+  * only version 2 as published by the Free Software Foundation.
+@@ -1661,8 +1661,11 @@ static long process_accept_req(struct file *filp, unsigned int cmd,
+ 		}
+ 	} while (!cb_txn);
+ out:
+-	if (server_info)
++	if (server_info) {
++		mutex_lock(&g_smcinvoke_lock);
+ 		kref_put(&server_info->ref_cnt, destroy_cb_server);
++		mutex_unlock(&g_smcinvoke_lock);
++	}
+ 
+ 	if (ret && ret != -ERESTARTSYS)
+ 		pr_err("accept thread returning with ret: %d\n", ret);

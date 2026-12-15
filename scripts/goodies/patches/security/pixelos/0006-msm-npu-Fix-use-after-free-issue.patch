@@ -1,0 +1,173 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gao Wang <quic_gaowang@quicinc.com>
+Date: Thu, 12 Dec 2024 16:32:48 +0800
+Subject: [PATCH 06/10] msm: npu: Fix use after free issue
+
+There is possibility that network will be used after free.
+This change is to fix this issue.
+
+Change-Id: I2368532df4fc4e75e8d8f2f259a989b5af5f9679
+Signed-off-by: Gao Wang <quic_gaowang@quicinc.com>
+---
+ drivers/media/platform/msm/npu/npu_dev.c    |  3 +--
+ drivers/media/platform/msm/npu/npu_mgr.c    | 21 +++++++++++++++++++++
+ drivers/media/platform/msm/npu/npu_mgr.h    |  2 ++
+ drivers/media/platform/msm/npu_v2/npu_mgr.c | 15 +++++++++++++++
+ drivers/media/platform/msm/npu_v2/npu_mgr.h |  1 +
+ 5 files changed, 40 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/msm/npu/npu_dev.c b/drivers/media/platform/msm/npu/npu_dev.c
+index e7472d04c..875b39c8a 100644
+--- a/drivers/media/platform/msm/npu/npu_dev.c
++++ b/drivers/media/platform/msm/npu/npu_dev.c
+@@ -1,4 +1,5 @@
+ /* Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
++ * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 and
+@@ -1562,8 +1563,6 @@ static int npu_set_fw_state(struct npu_client *client, uint32_t enable)
+ 	int rc = 0;
+ 
+ 	if (host_ctx->network_num > 0) {
+-		pr_err("Need to unload network first\n");
+-		mutex_unlock(&npu_dev->dev_lock);
+ 		return -EINVAL;
+ 	}
+ 
+diff --git a/drivers/media/platform/msm/npu/npu_mgr.c b/drivers/media/platform/msm/npu/npu_mgr.c
+index df0619ac4..edd2298ce 100644
+--- a/drivers/media/platform/msm/npu/npu_mgr.c
++++ b/drivers/media/platform/msm/npu/npu_mgr.c
+@@ -1586,6 +1586,13 @@ int32_t npu_host_unload_network(struct npu_client *client,
+ 		return -EINVAL;
+ 	}
+ 
++	if (network->is_executing) {
++		pr_err("network is in execution\n");
++		network_put(network);
++		mutex_unlock(&host_ctx->lock);
++		return -EINVAL;
++	}
++
+ 	if (network->fw_error) {
+ 		pr_err("fw in error state, skip unload network in fw\n");
+ 		goto free_network;
+@@ -1826,12 +1833,24 @@ int32_t npu_host_exec_network_v2(struct npu_client *client,
+ 	if (atomic_inc_return(&host_ctx->network_execute_cnt) == 1)
+ 		npu_notify_cdsprm_cxlimit_activity(npu_dev, true);
+ 
++	if (network->is_unloading) {
++		pr_err("network is unloading\n");
++		ret = -EINVAL;
++		goto exec_v2_done;
++	}
++
+ 	if (!network->is_active) {
+ 		pr_err("network is not active\n");
+ 		ret = -EINVAL;
+ 		goto exec_v2_done;
+ 	}
+ 
++	if (network->is_executing) {
++		pr_err("network is already in execution\n");
++		ret = -EINVAL;
++		goto exec_v2_done;
++	}
++
+ 	if (network->fw_error) {
+ 		pr_err("fw is in error state\n");
+ 		ret = -EIO;
+@@ -1849,6 +1868,7 @@ int32_t npu_host_exec_network_v2(struct npu_client *client,
+ 		goto exec_v2_done;
+ 	}
+ 
++	network->is_executing = true;
+ 	for (i = 0; i < num_patch_params; i++) {
+ 		exec_packet->patch_params[i].id = patch_buf_info[i].buf_id;
+ 		pr_debug("%d: patch_id: %x\n", i,
+@@ -1930,6 +1950,7 @@ int32_t npu_host_exec_network_v2(struct npu_client *client,
+ 
+ free_exec_packet:
+ 	kfree(exec_packet);
++	network->is_executing = false;
+ exec_v2_done:
+ 	network_put(network);
+ 	mutex_unlock(&host_ctx->lock);
+diff --git a/drivers/media/platform/msm/npu/npu_mgr.h b/drivers/media/platform/msm/npu/npu_mgr.h
+index 44b04d3e7..f95140575 100644
+--- a/drivers/media/platform/msm/npu/npu_mgr.h
++++ b/drivers/media/platform/msm/npu/npu_mgr.h
+@@ -1,4 +1,5 @@
+ /* Copyright (c) 2018-2019, The Linux Foundation. All rights reserved.
++ * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 and
+@@ -60,6 +61,7 @@ struct npu_network {
+ 	bool is_valid;
+ 	bool is_active;
+ 	bool is_unloading;
++	bool is_executing;
+ 	bool fw_error;
+ 	bool cmd_pending;
+ 	bool cmd_async;
+diff --git a/drivers/media/platform/msm/npu_v2/npu_mgr.c b/drivers/media/platform/msm/npu_v2/npu_mgr.c
+index 40ee896da..fc90ad9b1 100644
+--- a/drivers/media/platform/msm/npu_v2/npu_mgr.c
++++ b/drivers/media/platform/msm/npu_v2/npu_mgr.c
+@@ -2526,6 +2526,13 @@ int32_t npu_host_unload_network(struct npu_client *client,
+ 		return -EINVAL;
+ 	}
+ 
++	if (network->is_executing) {
++		NPU_ERR("network is in execution\n");
++		network_put(network);
++		mutex_unlock(&host_ctx->lock);
++		return -EINVAL;
++	}
++
+ 	if (network->fw_error) {
+ 		NPU_ERR("fw in error state, skip unload network in fw\n");
+ 		goto free_network;
+@@ -2679,6 +2686,12 @@ int32_t npu_host_exec_network_v2(struct npu_client *client,
+ 		goto exec_v2_done;
+ 	}
+ 
++	if (network->is_executing) {
++		NPU_ERR("network is already in execution\n");
++		ret = -EINVAL;
++		goto exec_v2_done;
++	}
++
+ 	if (network->fw_error) {
+ 		NPU_ERR("fw is in error state\n");
+ 		ret = -EIO;
+@@ -2702,6 +2715,7 @@ int32_t npu_host_exec_network_v2(struct npu_client *client,
+ 		goto exec_v2_done;
+ 	}
+ 
++	network->is_executing = true;
+ 	for (i = 0; i < num_patch_params; i++) {
+ 		exec_packet->patch_params[i].id = patch_buf_info[i].buf_id;
+ 		NPU_DBG("%d: patch_id: %x\n", i,
+@@ -2811,6 +2825,7 @@ int32_t npu_host_exec_network_v2(struct npu_client *client,
+ 	npu_free_network_cmd(host_ctx, exec_cmd);
+ free_exec_packet:
+ 	kfree(exec_packet);
++	network->is_executing = false;
+ exec_v2_done:
+ 	network_put(network);
+ 	mutex_unlock(&host_ctx->lock);
+diff --git a/drivers/media/platform/msm/npu_v2/npu_mgr.h b/drivers/media/platform/msm/npu_v2/npu_mgr.h
+index f1b5d4154..129f4105d 100644
+--- a/drivers/media/platform/msm/npu_v2/npu_mgr.h
++++ b/drivers/media/platform/msm/npu_v2/npu_mgr.h
+@@ -91,6 +91,7 @@ struct npu_network {
+ 	atomic_t ref_cnt;
+ 	bool is_valid;
+ 	bool is_active;
++	bool is_executing;
+ 	bool is_unloading;
+ 	bool fw_error;
+ 	struct npu_client *client;

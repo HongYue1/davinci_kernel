@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Pratham Pratap <prathampratap@codeaurora.org>
+Date: Tue, 23 Mar 2021 00:07:13 +0530
+Subject: [PATCH 18/25] usb: f_fs: Avoid invalid pointer access in
+ ffs_fs_get_tree
+
+Consider a case where ffs_data_new is getting called from
+ffs_fs_get_tree and ffs_data_new returns error pointer since
+the function (e.g. adb) is already mounted. The driver is only
+checking for the NULL return value for ffs but in this case it
+will not be NULL, which will fail the check and driver will go
+ahead accessing invalid pointer which can lead to inconsistencies.
+
+Fix this by having NULL as well as error pointer check for ffs.
+
+Change-Id: Idad5a0b91148325258ea3f545d4da71644c7fc53
+Signed-off-by: Pratham Pratap <prathampratap@codeaurora.org>
+---
+ drivers/usb/gadget/function/f_fs.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/gadget/function/f_fs.c b/drivers/usb/gadget/function/f_fs.c
+index 11cba4633..288bce6be 100644
+--- a/drivers/usb/gadget/function/f_fs.c
++++ b/drivers/usb/gadget/function/f_fs.c
+@@ -1682,8 +1682,13 @@ ffs_fs_mount(struct file_system_type *t, int flags,
+ 		return ERR_PTR(ret);
+ 
+ 	ffs = ffs_data_new(dev_name);
+-	if (unlikely(!ffs))
+-		return ERR_PTR(-ENOMEM);
++	if (IS_ERR_OR_NULL(ffs)) {
++		if (!ffs)
++			return ERR_PTR(-ENOMEM);
++		else
++			return ERR_PTR((long) ffs);
++	}
++
+ 	ffs->file_perms = data.perms;
+ 	ffs->no_disconnect = data.no_disconnect;
+ 

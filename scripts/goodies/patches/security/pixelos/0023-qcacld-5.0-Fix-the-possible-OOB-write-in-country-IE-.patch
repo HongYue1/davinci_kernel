@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kiran Kumar Lokere <quic_klokere@quicinc.com>
+Date: Mon, 9 Sep 2024 16:07:29 -0700
+Subject: [PATCH 23/25] qcacld-5.0: Fix the possible OOB write in country IE
+ unpack
+
+Fix the possible OOB write in unpacking the country IE due to
+the IE length check against integer division.
+
+CRs-Fixed: 3910626
+Change-Id: I800290ab7285fb46ed43a46ce38967046b4881fa
+---
+ .../qcacld-3.0/core/mac/src/sys/legacy/src/utils/src/dot11f.c   | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/staging/qcacld-3.0/core/mac/src/sys/legacy/src/utils/src/dot11f.c b/drivers/staging/qcacld-3.0/core/mac/src/sys/legacy/src/utils/src/dot11f.c
+index 0c8c3d790..04141282c 100644
+--- a/drivers/staging/qcacld-3.0/core/mac/src/sys/legacy/src/utils/src/dot11f.c
++++ b/drivers/staging/qcacld-3.0/core/mac/src/sys/legacy/src/utils/src/dot11f.c
+@@ -133,7 +133,7 @@ typedef struct sIEDefn {
+ #define DOT11F_PARAMETER_CHECK2(pSrc, pBuf, nBuf, pnConsumed) \
+ 	do { \
+ 		if (!pSrc || IsBadReadPtr(pSrc, 4))\
+-			eturn DOT11F_BAD_INPUT_BUFFER; \
++			return DOT11F_BAD_INPUT_BUFFER; \
+ 		if (!pBuf || IsBadWritePtr(pBuf, nBuf))\
+ 			return DOT11F_BAD_OUTPUT_BUFFER; \
+ 		if (!nBuf)\

@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JJ Lee <leejj@google.com>
+Date: Wed, 16 Jun 2021 10:03:08 +0800
+Subject: [PATCH 03/10] char: adsprpc: fix global-out-of-bounds error
+
+The array fastrpc_rpmsg_match is not ended with {}, out-of-bounds access
+might occur when enumerating the ids listed in fastrpc_rpmsg_match.
+Added {} to prevent out-of-bounds access.
+
+bug: 189164670
+Change-Id: Ia18e70c7739fca242c70187083c8fc651f98e968
+Signed-off-by: JJ Lee <leejj@google.com>
+---
+ drivers/char/adsprpc.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/char/adsprpc.c b/drivers/char/adsprpc.c
+index dfab25035..c6ff5a126 100644
+--- a/drivers/char/adsprpc.c
++++ b/drivers/char/adsprpc.c
+@@ -4726,6 +4726,7 @@ static struct platform_driver fastrpc_driver = {
+ static const struct rpmsg_device_id fastrpc_rpmsg_match[] = {
+ 	{ FASTRPC_GLINK_GUID },
+ 	{ FASTRPC_SMD_GUID },
++	{},
+ };
+ 
+ static const struct of_device_id fastrpc_rpmsg_of_match[] = {
