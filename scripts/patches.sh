@@ -117,6 +117,13 @@ if [ "$ROM_IMPORT" = "pixelos" ]; then
     apply_patches scripts/goodies/patches/security/pixelos/*.patch
 fi
 
+# f2fs: stop the discard thread from waking every 50 ms on nearly full storage
+# when nothing is queued (upstream 2d721e608ca4; PixelOS already has it).
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying f2fs discard thread wakeup fix..."
+    apply_patches "scripts/goodies/patches/f2fs/discard-wakeups.patch"
+fi
+
 echo "-- Applying adsprpc map lifetime fixes..."
 if [ "$ROM_IMPORT" = "pixelos" ]; then
     apply_patches "scripts/goodies/patches/adsprpc/pixelos.patch"

@@ -1,0 +1,61 @@
+Subject: [PATCH] f2fs: fix the periodic wakeups of discard thread
+
+Backport of upstream 2d721e608ca4 ("f2fs: fix the periodic wakeups of
+discard thread"). Above 80% utilization the background discard policy
+set max_interval to 50 ms even when no discard command was pending, so
+the discard thread woke up every 50 ms forever. Use the short interval
+only while discard commands exist, and choose the policy before sleeping.
+(GC_URGENT_HIGH upstream is GC_URGENT in this tree.)
+
+---
+--- a/fs/f2fs/segment.c
++++ b/fs/f2fs/segment.c
+@@ -1070,6 +1070,8 @@
+ 				struct discard_policy *dpolicy,
+ 				int discard_type, unsigned int granularity)
+ {
++	struct discard_cmd_control *dcc = SM_I(sbi)->dcc_info;
++
+ 	/* common policy */
+ 	dpolicy->type = discard_type;
+ 	dpolicy->sync = true;
+@@ -1089,7 +1091,9 @@
+ 		dpolicy->ordered = true;
+ 		if (utilization(sbi) > DEF_DISCARD_URGENT_UTIL) {
+ 			dpolicy->granularity = 1;
+-			dpolicy->max_interval = DEF_MIN_DISCARD_ISSUE_TIME;
++			if (atomic_read(&dcc->discard_cmd_cnt))
++				dpolicy->max_interval =
++					DEF_MIN_DISCARD_ISSUE_TIME;
+ 		}
+ 	} else if (discard_type == DPOLICY_FORCE) {
+ 		dpolicy->min_interval = DEF_MIN_DISCARD_ISSUE_TIME;
+@@ -1705,8 +1709,15 @@
+ 	set_freezable();
+ 
+ 	do {
+-		__init_discard_policy(sbi, &dpolicy, DPOLICY_BG,
+-					dcc->discard_granularity);
++		if (sbi->gc_mode == GC_URGENT ||
++			!f2fs_available_free_memory(sbi, DISCARD_CACHE))
++			__init_discard_policy(sbi, &dpolicy, DPOLICY_FORCE, 1);
++		else
++			__init_discard_policy(sbi, &dpolicy, DPOLICY_BG,
++						dcc->discard_granularity);
++
++		if (!atomic_read(&dcc->discard_cmd_cnt))
++		       wait_ms = dpolicy.max_interval;
+ 
+ 		wait_event_interruptible_timeout(*q,
+ 				kthread_should_stop() || freezing(current) ||
+@@ -1731,10 +1742,6 @@
+ 			continue;
+ 		}
+ 
+-		if (sbi->gc_mode == GC_URGENT ||
+-			!f2fs_available_free_memory(sbi, DISCARD_CACHE))
+-			__init_discard_policy(sbi, &dpolicy, DPOLICY_FORCE, 1);
+-
+ 		sb_start_intwrite(sbi->sb);
+ 
+ 		issued = __issue_discard_cmd(sbi, &dpolicy);
