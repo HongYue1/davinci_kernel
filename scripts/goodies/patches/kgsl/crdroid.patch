@@ -1,26 +1,8 @@
 diff --git a/drivers/gpu/msm/kgsl.c b/drivers/gpu/msm/kgsl.c
-index 05df63d..bd1bdb4 100644
+index 05df63d937367b30ac7c42781147a941aec1f094..74bba0df9d309b8bcb6ec0f8b67803338faa55ad 100644
 --- a/drivers/gpu/msm/kgsl.c
 +++ b/drivers/gpu/msm/kgsl.c
-@@ -20,6 +20,7 @@
- #include <linux/debugfs.h>
- #include <linux/uaccess.h>
- #include <linux/interrupt.h>
-+#include <linux/cpumask.h>
- #include <linux/workqueue.h>
- #include <linux/dma-buf.h>
- #include <linux/pm_runtime.h>
-@@ -5062,6 +5063,9 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
- 		goto error_pwrctrl_close;
- 	}
- 	disable_irq(device->pwrctrl.interrupt_num);
-+	/* Pin the Adreno GPU IRQ to CPU3 (silver cluster); not measured yet */
-+	if (cpu_online(3))
-+		irq_set_affinity_hint(device->pwrctrl.interrupt_num, cpumask_of(3));
- 
- 	KGSL_DRV_INFO(device,
- 		"dev_id %d regs phys 0x%08lx size 0x%08x\n",
-@@ -5269,7 +5273,7 @@ static int __init kgsl_core_init(void)
+@@ -5269,7 +5269,7 @@ static int __init kgsl_core_init(void)
  	INIT_LIST_HEAD(&kgsl_driver.pagetable_list);
  
  	kgsl_driver.workqueue = alloc_workqueue("kgsl-workqueue",
@@ -30,7 +12,7 @@ index 05df63d..bd1bdb4 100644
  	if (!kgsl_driver.workqueue) {
  		pr_err("kgsl: Failed to allocate kgsl workqueue\n");
 diff --git a/drivers/gpu/msm/kgsl_compat.c b/drivers/gpu/msm/kgsl_compat.c
-index 9546024..2339ac9 100644
+index 9546024423e4b9bbb3e1f6ebcb7dfc45f8be25d7..2339ac93c5a02a96cc568b4927bb0c76daaba1f5 100644
 --- a/drivers/gpu/msm/kgsl_compat.c
 +++ b/drivers/gpu/msm/kgsl_compat.c
 @@ -372,8 +372,13 @@ long kgsl_compat_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
@@ -49,7 +31,7 @@ index 9546024..2339ac9 100644
  
  	/*
 diff --git a/drivers/gpu/msm/kgsl_ioctl.c b/drivers/gpu/msm/kgsl_ioctl.c
-index 388df33..eec1ddb 100644
+index 388df33df6838e72a86efeddbb18517d3169cf6a..eec1ddb0e8ffa9cd928aa74003ac4d03bdecfae6 100644
 --- a/drivers/gpu/msm/kgsl_ioctl.c
 +++ b/drivers/gpu/msm/kgsl_ioctl.c
 @@ -172,6 +172,10 @@ long kgsl_ioctl(struct file *filep, unsigned int cmd, unsigned long arg)
