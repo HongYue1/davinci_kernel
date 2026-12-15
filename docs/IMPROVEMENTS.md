@@ -3,7 +3,7 @@
 Source: `git log` of `master` and the review branches, plus the build and phone test notes.
 Updated after every train or landing.
 
-Last update: 2026-12-15 20:15 (Africa/Cairo). `master` = `d6ceecf` (train-3 landed and pushed to origin; history rewritten with your identity, hashes below are the new ones).
+Last update: 2026-12-15 20:40 (Africa/Cairo). `master` = `d6ceecf` (train-3 landed and pushed to origin; history rewritten with your identity, hashes below are the new ones).
 
 ## Train-3 on the phone
 
@@ -96,7 +96,7 @@ Commit hashes are the ones on `master` (after the rebase onto `review/c3-dedupe`
 | GPU and display power votes that keep CPUs out of deep idle | stock vs GPU idle-timer 40 vs GPU QoS 1000 vs both; then the display vote | Static home: no difference. Light redraw: CPU0-1 never reach deep idle (0%), CPU2-5 63-73%, big 88-90%. The GPU QoS changes did nothing; the display driver's 300 us CPU0-1 latency vote is the main blocker, so the fix moved to the display item below |
 | CPU min-frequency floor at the most efficient OPP (little 768 MHz, big 806 MHz; 300/576 MHz cost more energy per cycle) | stock vs floor: light use, video, screen-off drain, jank | Battery gain expected, perf neutral or better |
 | I/O scheduler: cfq (slice_idle 0) vs deadline + WBT | fio/AndroBench rand4k under background write, app launch while installing | Keep cfq unless measured better (cfq disables WBT) |
-| Display: drop the sde encoder's CPU0-1 pm_qos latency vote during commits, and free commit state off the commit thread | `2a570ee` (`review/d70-display`) | Lets CPU0-1 reach deep idle under light redraw (the vote kept them in WFI); battery gain expected, jank must not regress |
+| Display: drop the sde encoder's CPU0-1 pm_qos latency vote during commits, and free commit state off the commit thread | `2a570ee` (`review/d70-display`) | First A/B under light redraw: CPU0-1 deep idle 0% -> 60%, silver cluster deep-idle time +18%, busy time unchanged. Jank run and a repeat at 30 min uptime pending |
 | Memory tunables: swappiness 60 vs 100, watermark_scale_factor 10 vs 50, lru_gen min_ttl_ms 0 vs 1000 (runtime, no rebuild) | app reloads, refaults, launch time, battery | Fewer app reloads vs more reclaim work; pick by measurement |
 | SCHEDSTATS: init turns `sched_schedstats` on, so it costs something | `echo 0 > /proc/sys/kernel/sched_schedstats` vs 1: hackbench, gfxinfo | Small |
 
