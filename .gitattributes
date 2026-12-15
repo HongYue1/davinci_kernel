@@ -7,3 +7,4 @@
 *.patch -text
 *.jpg binary
 *.png binary
+tools/torch-tile/*.apk binary
