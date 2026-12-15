@@ -111,3 +111,23 @@ sed -i 's/pr_err("overlayfs: upperdir is in-use/pr_debug_once("overlayfs: upperd
 sed -i 's/pr_warn("overlayfs: upperdir is in-use/pr_debug_once("overlayfs: upperdir is in-use/' fs/overlayfs/super.c
 sed -i 's/pr_err("overlayfs: workdir is in-use/pr_debug_once("overlayfs: workdir is in-use/' fs/overlayfs/super.c
 sed -i 's/pr_warn("overlayfs: workdir is in-use/pr_debug_once("overlayfs: workdir is in-use/' fs/overlayfs/super.c
+
+# Charger: smblib_set_prop_input_suspend() starts with a debug dump_stack()
+# (all 4 ROM trees), so every input_suspend write, e.g. from a charge-limit
+# app, printed a full stack trace to dmesg. Drop that one line.
+SMB5_LIB=drivers/power/supply/qcom/smb5-lib.c
+if [ -f "$SMB5_LIB" ] && grep -q '^int smblib_set_prop_input_suspend(' "$SMB5_LIB"; then
+    echo "-- Removing debug dump_stack() from smblib_set_prop_input_suspend..."
+    awk '
+        /^int smblib_set_prop_input_suspend\(/ { infn = 1 }
+        infn && /^}/ { infn = 0 }
+        infn && /^[[:space:]]*dump_stack\(\);[[:space:]]*$/ { next }
+        { print }
+    ' "$SMB5_LIB" > "$SMB5_LIB.nebula" && mv "$SMB5_LIB.nebula" "$SMB5_LIB"
+    if awk '/^int smblib_set_prop_input_suspend\(/{f=1} f&&/^}/{exit} f&&/dump_stack\(\)/{found=1} END{exit !found}' "$SMB5_LIB"; then
+        echo "Fatal: dump_stack() still in smblib_set_prop_input_suspend"
+        exit 1
+    fi
+else
+    gh_warn "smb5-lib.c: smblib_set_prop_input_suspend not found, dump_stack removal skipped"
+fi
