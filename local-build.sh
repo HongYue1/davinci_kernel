@@ -3,7 +3,8 @@
 # Runs on Linux or WSL2; --docker builds inside docker/Dockerfile (same apt deps as CI).
 #   ./local-build.sh lineageos            # -> work/Nebula-LineageOS-davinci-BakaSU-<date>.zip
 #   ./local-build.sh pixelos --docker
-# Env: WORK_DIR (default ./work), CCACHE_DIR (default WORK_DIR/.ccache), KEEP_SRC=1 reuses the tree.
+# Env: WORK_DIR (default ./work), CCACHE_DIR (default WORK_DIR/.ccache), KEEP_SRC=1 reuses the tree,
+#      BORE_VARIANT (hybrid|510) and any *_REF of scripts/sources.lock, as for build.sh.
 # Downloads: kernel tree (~250 MB, depth 1), Neutron clang (~600 MB, once), AnyKernel3.
 set -euo pipefail
 
@@ -36,7 +37,7 @@ if [ "$USE_DOCKER" = 1 ]; then
     docker build -t nebula-builder "$HERE/docker"
     exec docker run --rm -t \
         -u "$(id -u):$(id -g)" \
-        -e WORK_DIR=/work -e KEEP_SRC="${KEEP_SRC:-}" \
+        -e WORK_DIR=/work -e KEEP_SRC="${KEEP_SRC:-}" -e BORE_VARIANT="${BORE_VARIANT:-hybrid}" \
         -v "$HERE:/src:ro" -v "$WORK_DIR:/work" \
         nebula-builder bash /src/local-build.sh "$ROM"
 fi
@@ -80,12 +81,19 @@ ccache -s
 IMG="$SRC/out/arch/arm64/boot/Image.gz"
 [ -f "$IMG" ] || { echo "Fatal: $IMG not produced"; exit 1; }
 
+# AnyKernel3 at the commit pinned in scripts/sources.lock, as CI does
+ANYKERNEL3_REF=$(bash -c 'source "$1"; echo "$ANYKERNEL3_REF"' _ "$HERE/scripts/sources.lock" 2>/dev/null || true)
 AK="$WORK_DIR/AnyKernel3"
 rm -rf "$AK"
-git clone --depth=1 https://github.com/Drsexo/AnyKernel3 "$AK"
+git init -q "$AK"
+git -C "$AK" fetch -q --depth 1 https://github.com/Drsexo/AnyKernel3 "${ANYKERNEL3_REF:-HEAD}"
+git -C "$AK" checkout -q FETCH_HEAD
+rm -rf "$AK/.git"
 cp "$IMG" "$AK/"
 printf '\nBuild timestamp: %s\n' "$(date +%s)" >> "$AK/banner"
-ZIP="$WORK_DIR/Nebula-$NAME-davinci-BakaSU-$(date +%Y%m%d).zip"
+SUFFIX=""
+[ "${BORE_VARIANT:-hybrid}" = "hybrid" ] || SUFFIX="-bore$BORE_VARIANT"
+ZIP="$WORK_DIR/Nebula-$NAME-davinci-BakaSU$SUFFIX-$(date +%Y%m%d).zip"
 rm -f "$ZIP"
 ( cd "$AK" && zip -rq9 "$ZIP" ./* )
 ( cd "$WORK_DIR" && sha256sum "$(basename "$ZIP")" )

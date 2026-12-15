@@ -30,7 +30,7 @@ on:
 permissions:
   contents: read
 
-# One run per workflow+ref; a release run is never cancelled mid-upload
+# One run per workflow+ref; a newer test run of the same ref cancels the older one
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
