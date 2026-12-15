@@ -221,7 +221,9 @@ echo "CONFIG_ARM64_LSE_ATOMICS=y" >> $MAIN_DEFCONFIG
 
 # CPU tuning
 echo "-- Applying CPU tuning..."
-sed -i '$ a\KBUILD_CFLAGS += -mcpu=cortex-a76+crc+crypto -mtune=cortex-a76 -march=armv8.2-a+crc+crypto' Makefile
+# Tune for the 6 in-order A55s (most kernel work runs there); the OoO A76s
+# barely care (llvm-mca). cortex-a55 implies armv8.2-a+crc+crypto.
+sed -i '$ a\KBUILD_CFLAGS += -mcpu=cortex-a55' Makefile
 
 # F2FS IO timeout: raise to at least 6ms (PixelOS ships 1ms; LOS/DerpFest
 # use upstream 20ms, crDroid 6ms, both left as they are). Fails the build
