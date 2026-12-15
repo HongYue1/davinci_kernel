@@ -9,7 +9,13 @@ KPATCH_PATCH="$(raw_url TheSillyOk/kernel_ls_patches "$LS_PATCHES_REF" kpatch_fi
 
 # Apply LTO and kpatch patches for 4.14
 echo "-- Applying LTO patches..."
-apply_patches "$LTO_PATCH"
+# PixelOS, DerpFest and crDroid already carry this Makefile.build change (other
+# whitespace, so the patch only reverse-matches with fuzz 3): detect it by content.
+if grep -q 'wildcard $(n).symversions' scripts/Makefile.build; then
+    echo "-- LTO symversions fix already in tree, skipping: fix_lto.patch"
+else
+    apply_patches "$LTO_PATCH"
+fi
 
 echo "-- Applying KPATCH patches..."
 apply_patches "$KPATCH_PATCH"
