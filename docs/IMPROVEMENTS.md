@@ -3,7 +3,7 @@
 Source: `git log` of `master` and the review branches, plus the build and phone test notes.
 Updated after every train or landing.
 
-Last update: 2026-12-15 21:20 (Africa/Cairo). `master` = `d6ceecf` (train-3 landed and pushed to origin; history rewritten with your identity, hashes below are the new ones).
+Last update: 2026-12-15 22:00 (Africa/Cairo). `master` = `d6ceecf` (train-3 landed and pushed to origin; history rewritten with your identity, hashes below are the new ones).
 
 ## Train-3 on the phone
 
@@ -19,6 +19,7 @@ CI then built all 4 ROMs green (run 49580143500) and train-3 landed on `master` 
 |---|---|
 | **landed** | On `master` at `d6ceecf` (train-3). CI run 49580143500 built all 4 ROMs (LOS 9m40, crDroid 11m47, DerpFest 12m04, PixelOS 11m02), config check 159/159, RAM-booted on your phone. |
 | **seen on phone** | Checked on the train-3 boot (see below). |
+| **train-5** | In the train-5 integration branch: LineageOS build passed, RAM-booted and A/B-tested on your phone; lands with train-5. |
 | **review** | On a review branch, not in a train yet. |
 | **A/B** | Waits for an on-device A/B test on your phone (you need to be present; each test image is about 17 MB). |
 | **no change** | Looked at, measured or reasoned out, and decided against. |
@@ -49,6 +50,9 @@ Commit hashes are the ones on `master` (after the rebase onto `review/c3-dedupe`
 | f2fs IO timeout: the sed only matched PixelOS; now parsed and asserted (raised to at least 6 ms, others kept) | `d7c2121` | landed | None | build log line "F2FS IO timeout: N ms -> M ms" |
 | SoC sleep counters readable without debugfs (QTI_RPM_STATS_LOG), needed to measure battery A/Bs | `d3ca2cf` | landed, seen on phone | Measurement aid only | `cat /sys/power/system_sleep/stats` |
 | Build speed: DEBUG_INFO off via fragment (Image.gz carries no DWARF) | `a054b08` | landed | Build time -33% cold, no runtime change | build |
+| Display: drop the sde encoder's CPU0-1 pm_qos latency vote during commits (it kept both cores in WFI under any redraw) | `bd61042` | train-5 | CPU0-1 deep idle 0% -> 57-65% under light redraw, jank unchanged. The extra commit-state offload was dropped: it adds a worker wakeup per frame (its author reverted it too) and showed no gain | stopwatch idle run: per-CPU deep idle %, Settings scroll jank |
+| GPU: raise the kgsl active CPU PM QoS vote to 1000 us (kernel-side default, AnyKernel3 does not flash the DT) | `0f09a66` | train-5 | With the display fix in, CPU3 deep idle 0% -> 65%, CPU2 56%, silver deep-idle time +39% vs train-3; jank: no regression (janky 0.13-0.40%, p50-p99 17/19/20/23 ms) | same as above |
+| Tune the kernel for the A55 little cores (`-mcpu=cortex-a55`, duplicate -march dropped) instead of A76 | `a7e7eaf` | train-5 | RAM-boot A/B: launch median Settings 340 -> 333.5 ms, DocumentsUI 353 -> 357.5, Camera 280 -> 279, Contacts 52.5 -> 42 ms; jank p90 19 = 19 ms, janky 1.1 -> 1.0%; idle deep % per CPU equal within 3 points. Neutral to slightly better | `am start -W` medians, gfxinfo jank |
 
 ## Security
 
@@ -76,8 +80,8 @@ Commit hashes are the ones on `master` (after the rebase onto `review/c3-dedupe`
 | `.gitattributes`: LF for scripts, patches byte-exact | `e85fe52` | landed | |
 | `tools/ci-train.sh`: push a branch, dispatch test.yml, report results via gh, no artifact downloads | `66680ef` | landed | Blocked until you enable Actions on the fork once (https://github.com/HongYue1/davinci_kernel/actions) |
 | PixelOS build break fixed: Droidspaces waitid backport added a duplicate `pidfd_pid()` | `c66ef2b` | landed | |
-| Charger: `dump_stack()` on every input_suspend write (smb5-lib.c:2914) removed: dmesg spam and CPU cost for charge-limit apps; meltdown sysfs no longer says Vulnerable on Kryo 470 (cosmetic) | `b0f2492`, `dfdede2` | review | `review/c5-small`, ready for train-4 |
-| AnyKernel3 overlay: ROM warning, boot backup on internal storage, kernel-only flash, readback verify | `5807c0e` | review | `review/c4-ak3`, ready for train-4. Not yet tested in a real recovery; an on-device flash and restore test is still to do |
+| Charger: `dump_stack()` on every input_suspend write (smb5-lib.c:2914) removed: dmesg spam and CPU cost for charge-limit apps; meltdown sysfs no longer says Vulnerable on Kryo 470 (cosmetic) | `b0f2492`, `dfdede2` | train-5 | `review/c5-small`, in train-5 |
+| AnyKernel3 overlay: ROM warning, boot backup on internal storage, kernel-only flash, readback verify | `5807c0e` | train-5 | `review/c4-ak3`, in train-5. Not yet tested in a real recovery; an on-device flash and restore test is still to do |
 
 ## Patch hygiene
 
@@ -92,11 +96,9 @@ Commit hashes are the ones on `master` (after the rebase onto `review/c3-dedupe`
 
 | Idea | What is compared | Perf / battery expectation |
 |---|---|---|
-| Tune the kernel for the A55 little cores (`-mcpu=cortex-a55`) instead of A76; and make the ThinLTO import limit 5 actually apply (it was in a variable 4.14 never reads) | A (current) vs B (a55) vs B+C5 (a55 + limit 5). a55 change is `a7e7eaf` on `review/k1-a55`, t3+a55 build for a clean A/B | llvm-mca: A55 -1.4..-10.6% cycles on hot functions, A76 about equal; limit 5: .text -13%, Image.gz -11% (less I-cache pressure on A55, maybe less inlining) |
-| GPU and display power votes that keep CPUs out of deep idle | stock vs GPU idle-timer 40 vs GPU QoS 1000 vs both; then the display vote | Static home: no difference. Light redraw: the display driver's 300 us CPU0-1 vote was the main blocker (fix below). With that fix in, the GPU's 67 us vote shows: CPU3 deep idle 0% -> 65% and CPU2 56% with GPU QoS 1000, silver deep-idle time +39% vs train-3 stock. Jank (Settings scroll, 5 runs each): no regression (janky 0.13-0.40% vs 0.13-0.66%, same p50-p99 17/19/20/23 ms). Change is on `review/gpu-qos` (`0f09a66`); a kernel-side default is being prepared, since AnyKernel3 does not flash the DT |
+| Make the ThinLTO import limit 5 actually apply (it sat in a variable 4.14 never reads, so the LLVM default 100 is used) | A vs import limit 5 | .text -13%, Image.gz -11% (less I-cache pressure on A55, maybe less inlining); next train |
 | CPU min-frequency floor at the most efficient OPP (little 768 MHz, big 806 MHz; 300/576 MHz cost more energy per cycle) | stock vs floor: light use, video, screen-off drain, jank | Battery gain expected, perf neutral or better |
 | I/O scheduler: cfq (slice_idle 0) vs deadline + WBT | fio/AndroBench rand4k under background write, app launch while installing | Keep cfq unless measured better (cfq disables WBT) |
-| Display: drop the sde encoder's CPU0-1 pm_qos latency vote during commits, and free commit state off the commit thread | `2a570ee` (`review/d70-display`) | First A/B under light redraw: CPU0-1 deep idle 0% -> 60%, silver cluster deep-idle time +18%, busy time unchanged. Jank run and a repeat at 30 min uptime pending |
 | UFS PM QoS: every I/O burst votes 67 us on all six little cores for the burst + 10 ms (WFI only, no power collapse) | pm_qos enable / latency / unvote timeout vs I/O p99 latency | Battery gain on light I/O expected; I/O tail latency must not regress |
 | cfq tunables for UFS: group_idle still 8 ms (the ROM zeroes only slice_idle), quantum 8, target_latency 300 ms, fifo_expire_sync / slice_sync | runtime A/B of the tunables vs I/O p99 and app launch | Less idling between requests; small battery effect |
 | Memory tunables: swappiness 60 vs 100, watermark_scale_factor 10 vs 50, lru_gen min_ttl_ms 0 vs 1000 (runtime, no rebuild) | app reloads, refaults, launch time, battery | Fewer app reloads vs more reclaim work; pick by measurement |
@@ -125,9 +127,9 @@ Commit hashes are the ones on `master` (after the rebase onto `review/c3-dedupe`
 | Droidspaces turns on NF_TABLES core with no families (dead, attack surface) | Do you want nftables inside Droidspaces containers? If not, drop it |
 | schedutil iowait boost cap is one absolute frequency for both clusters | Low value; keep or make it relative per cluster |
 | F2FS compression: unused on LOS/DerpFest/crDroid, but PixelOS needs it (fstab fscompress + compress_extension); guard it in config-expect so it is never dropped | Guard only; no change for the other ROMs |
-| f2fs: every directory xattr write (each mkdir's SELinux label) forces a full checkpoint on the next fsync; port upstream aaf8c0b9 (crDroid already has it) | `7eb1f04` on `review/k3-f2fs-cp`, ready for train-4: applies at fuzz 0 on LOS/DerpFest/PixelOS, crDroid skipped, f2fs builds; fewer checkpoints = less flash writing and fsync latency |
+| f2fs: every directory xattr write (each mkdir's SELinux label) forces a full checkpoint on the next fsync; port upstream aaf8c0b9 (crDroid already has it) | `7eb1f04` on `review/k3-f2fs-cp`, in train-5: applies at fuzz 0 on LOS/DerpFest/PixelOS, crDroid skipped, f2fs builds; fewer checkpoints = less flash writing and fsync latency |
 | 5 GHz Wi-Fi and hotspot stop working right after GApps setup (fine without GApps) | Investigating: suspect the country code / regulatory domain set during setup; needs logs from a GApps install |
-| UFS clock-ungate work runs on a normal-priority kworker on LOS/DerpFest (PixelOS/crDroid and upstream 5.11 use WQ_HIGHPRI); clocks gate after 10 ms idle, so it sits on the first-I/O-after-idle path | `bc29343` on `review/k3-f2fs-cp`, ready for train-4: applies at fuzz 0 on LOS/DerpFest, ufshcd builds. Faster first I/O after idle, no battery cost expected |
+| UFS clock-ungate work runs on a normal-priority kworker on LOS/DerpFest (PixelOS/crDroid and upstream 5.11 use WQ_HIGHPRI); clocks gate after 10 ms idle, so it sits on the first-I/O-after-idle path | `bc29343` on `review/k3-f2fs-cp`, in train-5: applies at fuzz 0 on LOS/DerpFest, ufshcd builds. Faster first I/O after idle, no battery cost expected |
 | Quick Settings tile app 'Torch strength' (cycles torch current via su, clamped to max_brightness; long-press flash boost) | `cb7554e` on `review/torch-tile`; separate APK, not part of the kernel. Review fixes are in: only SystemUI can open the boost (STATUS_BAR_SERVICE), boost at most every 30 s, signing key kept out of git |
 
 ## Review coverage
