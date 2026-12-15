@@ -73,6 +73,13 @@ apply_patches "scripts/goodies/patches/boeffla/boeffla.patch"
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
+# RPM/RPMh sleep stats (/sys/power/system_sleep/stats, /sys/power/rpmh_stats/master_stats):
+# SoC deep-sleep (AOSD/CXSD) counters for battery tests. The driver only uses sysfs,
+# but its Kconfig depends on DEBUG_FS, which Android builds turn off.
+echo "-- Enabling RPM sleep stats without debugfs..."
+sed -i '/^config QTI_RPM_STATS_LOG$/,/^config /{/depends on DEBUG_FS/d}' drivers/soc/qcom/Kconfig
+echo "CONFIG_QTI_RPM_STATS_LOG=y" >> $MAIN_DEFCONFIG
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
