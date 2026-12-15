@@ -60,6 +60,13 @@ apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 echo "-- Applying kgsl high-prio workqueue and CVE-2021-1905 patch..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
+echo "-- Applying adsprpc map lifetime fixes..."
+if [ "$ROM_IMPORT" = "pixelos" ]; then
+    apply_patches "scripts/goodies/patches/adsprpc/pixelos.patch"
+else
+    apply_patches "scripts/goodies/patches/adsprpc/common.patch"
+fi
+
 echo "-- Applying Boeffla wakelock blocker patch..."
 apply_patches "scripts/goodies/patches/boeffla/boeffla.patch"
 

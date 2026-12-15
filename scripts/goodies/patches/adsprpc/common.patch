@@ -1,0 +1,45 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] msm: adsprpc: backport two Qualcomm map lifetime fixes (LineageOS/DerpFest/crDroid)
+
+Backport of two CLO fixes that never reached the sm6150 4.14 trees
+(taken from the msm-4.19 dsp driver):
+
+1) "msm: adsprpc: Do not search the global map in the process-specific list"
+   (Change-Id: I68c8bda0dd53b74ef44586c3243898d3eb9db889)
+   fastrpc_internal_mmap with ADSP_MMAP_HEAP_ADDR/REMOTE_HEAP_ADDR could
+   pick up a process map from fl->maps and add it to the global list; a
+   concurrent process-specific user of that map then hits a use-after-free.
+
+2) "msm: adsprpc: Avoid double free on map"
+   (Change-Id: I081b937bfd3e8da3e2480f062cad6966662994b5)
+   Decrement and check map->refs inside me->hlock, otherwise two threads
+   can both free the same heap map.
+
+---
+--- a/drivers/char/adsprpc.c
++++ b/drivers/char/adsprpc.c
+@@ -637,6 +637,10 @@
+ 	if ((va + len) < va)
+ 		return -EOVERFLOW;
+ 
++	if ((mflags == ADSP_MMAP_HEAP_ADDR) ||
++		(mflags == ADSP_MMAP_REMOTE_HEAP_ADDR))
++		return -EFAULT;
++
+ 	hlist_for_each_entry_safe(map, n, &fl->maps, hn) {
+ 		if (va >= map->va &&
+ 			va + len <= map->va + map->len &&
+@@ -757,9 +761,11 @@
+ 			map->refs--;
+ 		if (!map->refs)
+ 			hlist_del_init(&map->hn);
+-		spin_unlock(&me->hlock);
+-		if (map->refs > 0)
++		if (map->refs > 0) {
++			spin_unlock(&me->hlock);
+ 			return;
++		}
++		spin_unlock(&me->hlock);
+ 	} else {
+ 		if (map->refs)
+ 			map->refs--;
