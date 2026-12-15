@@ -91,9 +91,9 @@ EOF
 fi
 echo "CONFIG_ZRAM_SIZE_OVERRIDE=3" >> $MAIN_DEFCONFIG
 
-# Swappiness
-echo "-- Reducing vm swappiness to 30..."
-sed -i 's/^int vm_swappiness = [0-9]*;/int vm_swappiness = 30;/' mm/vmscan.c
+# Swappiness: left to the ROM. Its init writes vm.swappiness after boot
+# (LineageOS sm6150-common init.target.rc: 60), so a kernel default here
+# never survives boot, and 30 would fight MGLRU's own default of 100.
 
 # Suppress overlayfs log spam
 echo "-- Suppressing overlayfs log spam..."
