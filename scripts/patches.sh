@@ -75,6 +75,8 @@ echo "CONFIG_KALLSYMS_ALL=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_LZ4=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_LZO=y" >> $MAIN_DEFCONFIG
+# zram: offer zstd (lib/zstd already linked via F2FS_FS_ZSTD); lz4 stays default
+echo "CONFIG_CRYPTO_ZSTD=y" >> $MAIN_DEFCONFIG
 
 # Congestion control
 echo "CONFIG_TCP_CONG_ADVANCED=y" >> $MAIN_DEFCONFIG
