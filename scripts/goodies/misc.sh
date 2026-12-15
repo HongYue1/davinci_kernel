@@ -55,15 +55,15 @@ else
         awk '
         /disksize = memparse\(buf, NULL\);/ {
             in_disksize = 1
-            print "#ifndef CONFIG_ZRAM_SIZE_OVERRIDE"
             print
             next
         }
         /return -EINVAL;/ && in_disksize && !done {
+            # Keep the parse + -EINVAL check, then override a valid size.
             print
-            print "#else"
+            print "#ifdef CONFIG_ZRAM_SIZE_OVERRIDE"
             print "\tdisksize = (u64)(1ULL << 30) * CONFIG_ZRAM_SIZE_OVERRIDE;"
-            print "\tpr_info(\"zram: overriding disksize to %llu bytes\\n\", disksize);"
+            print "\tpr_info(\"overriding disksize to %llu bytes\\n\", disksize);"
             print "#endif"
             done = 1
             in_disksize = 0
