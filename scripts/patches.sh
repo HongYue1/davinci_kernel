@@ -106,6 +106,17 @@ echo "CONFIG_CHECKPOINT_RESTORE=y" >> $MAIN_DEFCONFIG
 echo "-- Applying CPU tuning..."
 sed -i '$ a\KBUILD_CFLAGS += -mcpu=cortex-a76+crc+crypto -mtune=cortex-a76 -march=armv8.2-a+crc+crypto' Makefile
 
-# F2FS IO timeout
+# F2FS IO timeout: raise to at least 6ms (PixelOS ships 1ms; LOS/DerpFest
+# use upstream 20ms, crDroid 6ms, both left as they are). Fails the build
+# when the define is not found instead of silently doing nothing.
 echo "-- Fixing F2FS IO timeout..."
-sed -i 's/#define\tDEFAULT_IO_TIMEOUT\t(msecs_to_jiffies(1))/#define\tDEFAULT_IO_TIMEOUT\t(msecs_to_jiffies(6))/' fs/f2fs/f2fs.h
+F2FS_IO_TIMEOUT_RE='^(#define[[:space:]]+DEFAULT_IO_TIMEOUT[[:space:]]+\(msecs_to_jiffies\()([0-9]+)'
+F2FS_IO_TIMEOUT=$(sed -nE "s/$F2FS_IO_TIMEOUT_RE.*/\2/p" fs/f2fs/f2fs.h)
+if [ -z "$F2FS_IO_TIMEOUT" ]; then
+    echo "Fatal: DEFAULT_IO_TIMEOUT not found in fs/f2fs/f2fs.h"
+    exit 1
+fi
+if [ "$F2FS_IO_TIMEOUT" -lt 6 ]; then
+    sed -i -E "s/$F2FS_IO_TIMEOUT_RE/\\16/" fs/f2fs/f2fs.h
+fi
+echo "-- F2FS IO timeout: $F2FS_IO_TIMEOUT ms -> $(sed -nE "s/$F2FS_IO_TIMEOUT_RE.*/\2/p" fs/f2fs/f2fs.h) ms"
