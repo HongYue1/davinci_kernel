@@ -99,6 +99,12 @@ if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
     apply_patches "scripts/goodies/patches/memlat/common.patch"
 fi
 
+# memcg: no kernel (slab) or socket memory accounting by default, as with
+# cgroup.memory=nokmem,nosocket (AnyKernel3 keeps the ROM's command line);
+# cgroup.memory=kmem / =socket turn it back on. Same code on all four ROMs.
+echo "-- Applying memcg nokmem/nosocket default..."
+apply_patches "scripts/goodies/patches/memcg/nokmem-default.patch"
+
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 

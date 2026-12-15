@@ -1,0 +1,46 @@
+Subject: [PATCH] mm: memcontrol: no kernel or socket memory accounting by default
+
+Make these the defaults, as "cgroup.memory=nokmem,nosocket" would:
+AnyKernel3 keeps the ROM's command line, so the parameter cannot be added
+there. "cgroup.memory=kmem" and "cgroup.memory=socket" turn the accounting
+back on.
+
+---
+--- a/mm/memcontrol.c
++++ b/mm/memcontrol.c
+@@ -81,11 +81,20 @@
+ 
+ #define MEM_CGROUP_RECLAIM_RETRIES	5
+ 
+-/* Socket memory accounting disabled? */
+-static bool cgroup_memory_nosocket;
++/*
++ * Socket memory accounting disabled? Yes by default, as if the command line
++ * had "cgroup.memory=nosocket"; "cgroup.memory=socket" turns it back on.
++ */
++static bool cgroup_memory_nosocket = true;
+ 
+-/* Kernel memory accounting disabled? */
+-static bool cgroup_memory_nokmem;
++/*
++ * Kernel memory accounting disabled? Yes by default, as if the command line
++ * had "cgroup.memory=nokmem": charging slab and kernel stack pages to memory
++ * cgroups costs time on every such allocation and gives every cgroup its own
++ * slab caches and list_lru lists, which shrinkers then have to walk.
++ * "cgroup.memory=kmem" turns it back on.
++ */
++static bool cgroup_memory_nokmem = true;
+ 
+ /* Whether the swap controller is active */
+ #ifdef CONFIG_MEMCG_SWAP
+@@ -6042,6 +6051,10 @@
+ 			cgroup_memory_nosocket = true;
+ 		if (!strcmp(token, "nokmem"))
+ 			cgroup_memory_nokmem = true;
++		if (!strcmp(token, "socket"))
++			cgroup_memory_nosocket = false;
++		if (!strcmp(token, "kmem"))
++			cgroup_memory_nokmem = false;
+ 	}
+ 	return 1;
+ }
