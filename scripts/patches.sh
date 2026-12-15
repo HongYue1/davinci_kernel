@@ -130,12 +130,14 @@ apply_patches "scripts/goodies/patches/boeffla/boeffla.patch"
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
-# ufs-qcom PM QoS knobs (pm_qos_enable, pm_qos_latency_us) were never created;
+# ufs-qcom PM QoS: create the knobs (pm_qos_enable, pm_qos_latency_us) and start with the vote off;
 # PixelOS and crDroid dropped UFS PM QoS from ufs-qcom altogether.
 case "$ROM_IMPORT" in
     lineageos|derpfest)
         echo "-- Applying ufs-qcom PM QoS sysfs fix..."
-        apply_patches "scripts/goodies/patches/ufs/pm-qos-sysfs.patch" ;;
+        apply_patches "scripts/goodies/patches/ufs/pm-qos-sysfs.patch"
+        # vote off by default (same latency, big cores sleep during writes)
+        apply_patches "scripts/goodies/patches/ufs/pm-qos-default-off.patch" ;;
 esac
 
 # RPM/RPMh sleep stats (/sys/power/system_sleep/stats, /sys/power/rpmh_stats/master_stats):
