@@ -1,0 +1,66 @@
+Subject: [PATCH] scsi: ufs-qcom: create the PM QoS sysfs knobs on the hba device
+
+ufs_qcom_pm_qos_init() registers pm_qos_enable and pm_qos_latency_us with
+device_create_file(host->hba->var->dev, ...), but ufs_hba_qcom_variant never
+sets .dev, so both calls fail (only a dev_dbg) and the knobs never exist.
+Create them on the hba device (/sys/devices/platform/soc/<ufshc>/) and look
+the hba up from that device in the show/store handlers. No change to the
+default PM QoS behaviour.
+
+---
+--- a/drivers/scsi/ufs/ufs-qcom.c
++++ b/drivers/scsi/ufs/ufs-qcom.c
+@@ -1670,7 +1670,7 @@
+ static ssize_t ufs_qcom_pm_qos_enable_show(struct device *dev,
+ 		struct device_attribute *attr, char *buf)
+ {
+-	struct ufs_hba *hba = dev_get_drvdata(dev->parent);
++	struct ufs_hba *hba = dev_get_drvdata(dev);
+ 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+ 
+ 	return snprintf(buf, PAGE_SIZE, "%d\n", host->pm_qos.is_enabled);
+@@ -1679,7 +1679,7 @@
+ static ssize_t ufs_qcom_pm_qos_enable_store(struct device *dev,
+ 		struct device_attribute *attr, const char *buf, size_t count)
+ {
+-	struct ufs_hba *hba = dev_get_drvdata(dev->parent);
++	struct ufs_hba *hba = dev_get_drvdata(dev);
+ 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+ 	unsigned long value;
+ 	unsigned long flags;
+@@ -1721,7 +1721,7 @@
+ static ssize_t ufs_qcom_pm_qos_latency_show(struct device *dev,
+ 		struct device_attribute *attr, char *buf)
+ {
+-	struct ufs_hba *hba = dev_get_drvdata(dev->parent);
++	struct ufs_hba *hba = dev_get_drvdata(dev);
+ 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+ 	int ret;
+ 	int i;
+@@ -1744,7 +1744,7 @@
+ static ssize_t ufs_qcom_pm_qos_latency_store(struct device *dev,
+ 		struct device_attribute *attr, const char *buf, size_t count)
+ {
+-	struct ufs_hba *hba = dev_get_drvdata(dev->parent);
++	struct ufs_hba *hba = dev_get_drvdata(dev);
+ 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+ 	unsigned long value;
+ 	unsigned long flags;
+@@ -1887,7 +1887,7 @@
+ 	sysfs_attr_init(&attr->attr);
+ 	attr->attr.name = "pm_qos_latency_us";
+ 	attr->attr.mode = 0644;
+-	if (device_create_file(host->hba->var->dev, attr))
++	if (device_create_file(host->hba->dev, attr))
+ 		dev_dbg(host->hba->dev, "Failed to create sysfs for pm_qos_latency_us\n");
+ 
+ 	/* PM QoS enable sys-fs attribute */
+@@ -1897,7 +1897,7 @@
+ 	sysfs_attr_init(&attr->attr);
+ 	attr->attr.name = "pm_qos_enable";
+ 	attr->attr.mode = 0644;
+-	if (device_create_file(host->hba->var->dev, attr))
++	if (device_create_file(host->hba->dev, attr))
+ 		dev_dbg(host->hba->dev, "Failed to create sysfs for pm_qos enable\n");
+ 
+ 	host->pm_qos.is_enabled = true;

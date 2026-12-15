@@ -182,6 +182,14 @@ fi
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
+# ufs-qcom PM QoS knobs (pm_qos_enable, pm_qos_latency_us) were never created;
+# PixelOS and crDroid dropped UFS PM QoS from ufs-qcom altogether.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying ufs-qcom PM QoS sysfs fix..."
+        apply_patches "scripts/goodies/patches/ufs/pm-qos-sysfs.patch" ;;
+esac
+
 # RPM/RPMh sleep stats (/sys/power/system_sleep/stats, /sys/power/rpmh_stats/master_stats):
 # SoC deep-sleep (AOSD/CXSD) counters for battery tests. The driver only uses sysfs,
 # but its Kconfig depends on DEBUG_FS, which Android builds turn off.
