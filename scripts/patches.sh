@@ -74,6 +74,33 @@ apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
+# kgsl: while the GPU is awake, kgsl holds a CPU_DMA_LATENCY vote on the CPU that
+# handles its IRQ (pm-qos-active-latency, 67 us in the sdmmagpie DT). That only
+# allows WFI, so the CPU never power-collapses during light redraw. Raise the
+# active vote to 1000 us so silver C3/C4 (exit 901/915 us) stay available; the
+# short wake-up vote is unchanged and sysfs pmqos_active_latency still works.
+# AnyKernel3 does not flash the DT, so this goes into the driver.
+ADRENO_C=drivers/gpu/msm/adreno.c
+KGSL_ACTIVE_QOS_US=1000
+if [ -f "$ADRENO_C" ] && grep -q '"qcom,pm-qos-active-latency"' "$ADRENO_C"; then
+    echo "-- Raising the kgsl active PM QoS vote to ${KGSL_ACTIVE_QOS_US} us..."
+    awk -v us="$KGSL_ACTIVE_QOS_US" '
+        /"qcom,pm-qos-active-latency"/ { seen = 1 }
+        seen && !done && /pm_qos_active_latency = [0-9]+;/ {
+            print
+            print "\tif (device->pwrctrl.pm_qos_active_latency < " us ")"
+            print "\t\tdevice->pwrctrl.pm_qos_active_latency = " us ";"
+            done = 1
+            next
+        }
+        { print }
+    ' "$ADRENO_C" > "$ADRENO_C.nebula" && mv "$ADRENO_C.nebula" "$ADRENO_C"
+    grep -q "pm_qos_active_latency < $KGSL_ACTIVE_QOS_US" "$ADRENO_C" \
+        || die "adreno.c: kgsl active PM QoS clamp not applied"
+else
+    gh_warn "adreno.c: qcom,pm-qos-active-latency parsing not found, kgsl PM QoS left as is"
+fi
+
 # PixelOS lags LineageOS on vendor security fixes for the same SoC (adsprpc
 # CVE-2024-43047, kgsl, smcinvoke, npu, Wi-Fi, audio DSP, camera, usb).
 # Refreshed LOS commits; already-present ones are skipped. Must run before the
