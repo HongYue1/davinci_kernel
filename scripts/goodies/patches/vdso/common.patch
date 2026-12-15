@@ -1,0 +1,2704 @@
+diff --git a/arch/arm64/Kconfig b/arch/arm64/Kconfig
+index 14ebde9fe..093764e57 100644
+--- a/arch/arm64/Kconfig
++++ b/arch/arm64/Kconfig
+@@ -1456,10 +1456,65 @@ config COMPAT
+ 
+ 	  If you want to execute 32-bit userspace applications, say Y.
+ 
++config KUSER_HELPERS
++	bool "Enable the kuser helpers page in 32-bit processes"
++	depends on COMPAT
++	default y
++	help
++	  Warning: disabling this option may break 32-bit applications.
++
++	  Provide kuser helpers in a special purpose fixed-address page. The
++	  kernel provides helper code to userspace in read-only form at a fixed
++	  location to allow userspace to be independent of the CPU type fitted
++	  to the system. This permits 32-bit binaries to be run on ARMv6 through
++	  to ARMv8 without modification.
++
++	  See Documentation/arm/kernel_user_helpers.txt for details.
++
++	  However, the fixed-address nature of these helpers can be used by ROP
++	  (return-orientated programming) authors when creating exploits.
++
++	  If all of the 32-bit binaries and libraries that run on your platform
++	  are built specifically for your platform, and make no use of these
++	  helpers, then you can turn this option off to hinder such exploits.
++	  However, in that case, if a binary or library relying on those helpers
++	  is run, it will receive a SIGSEGV signal, which will terminate the
++	  program. Typically, binaries compiled for ARMv7 or later do not use
++	  the kuser helpers.
++
++	  Say N here only if you are absolutely certain that you do not need
++	  these helpers; otherwise, the safe option is to say Y (the default
++	  for now)
++
+ config SYSVIPC_COMPAT
+ 	def_bool y
+ 	depends on COMPAT && SYSVIPC
+ 
++config COMPAT_VDSO
++	bool "32-bit vDSO"
++	depends on COMPAT
++	select ARM_ARCH_TIMER_VCT_ACCESS
++	default n
++	help
++	  Warning: a 32-bit toolchain is necessary to build the vDSO. You
++	  must explicitly define which toolchain should be used by setting
++	  CROSS_COMPILE_COMPAT to the prefix of the 32-bit toolchain (same format
++	  as CROSS_COMPILE). If CROSS_COMPILE_COMPAT is empty, a warning will be
++	  printed and the kernel will be built as if COMPAT_VDSO had not been
++	  set. If CROSS_COMPILE_COMPAT is set to an invalid prefix, compilation
++	  will be aborted.
++
++	  Provide a vDSO to 32-bit processes. It includes the symbols provided
++	  by the vDSO from the 32-bit kernel, so that a 32-bit libc can use
++	  the compat vDSO without modification. It also provides sigreturn
++	  trampolines, replacing the sigreturn page.
++
++config CROSS_COMPILE_COMPAT
++	string "32-bit toolchain prefix"
++	help
++	  Same as setting CROSS_COMPILE_COMPAT in the environment, but saved for
++	  future builds. The environment variable overrides this config option.
++
+ endmenu
+ 
+ menu "Power management options"
+diff --git a/arch/arm64/Makefile b/arch/arm64/Makefile
+index 2ac2830b0..f52a94864 100644
+--- a/arch/arm64/Makefile
++++ b/arch/arm64/Makefile
+@@ -58,11 +58,38 @@ $(warning Detected assembler with broken .inst; disassembly will be unreliable)
+   endif
+ endif
+ 
+-KBUILD_CFLAGS	+= -mgeneral-regs-only $(lseinstr) $(brokengasinst)
++ifeq ($(CONFIG_COMPAT_VDSO), y)
++  CROSS_COMPILE_COMPAT ?= $(CONFIG_CROSS_COMPILE_COMPAT:"%"=%)
++
++  # Check that the user has provided a valid prefix for the 32-bit toolchain.
++  # To prevent selecting the system $(cc-name) by default, the prefix is not
++  # allowed to be empty, unlike CROSS_COMPILE. In the unlikely event that the
++  # system $(cc-name) is actually the 32-bit ARM compiler to be used, the
++  # variable can be set to the dirname (e.g. CROSS_COMPILE_COMPAT=/usr/bin/).
++  # Note: this Makefile is read both before and after regenerating the config
++  # (if needed). Any warning appearing before the config has been regenerated
++  # should be ignored. If the error is triggered and you set
++  # CONFIG_CROSS_COMPILE_COMPAT, set CROSS_COMPILE_COMPAT to an appropriate value
++  # when invoking make and fix CONFIG_CROSS_COMPILE_COMPAT.
++  ifeq ($(cc-name),clang)
++    export CONFIG_VDSO32 := y
++    vdso32 := -DCONFIG_VDSO32=1
++  else ifeq ($(CROSS_COMPILE_COMPAT),)
++    $(error CROSS_COMPILE_COMPAT not defined or empty, the compat vDSO will not be built)
++  else ifeq ($(shell which $(CROSS_COMPILE_COMPAT)$(cc-name) 2> /dev/null),)
++    $(error $(CROSS_COMPILE_COMPAT)$(cc-name) not found, check CROSS_COMPILE_COMPAT)
++  else
++    export CROSS_COMPILE_COMPAT
++    export CONFIG_VDSO32 := y
++    vdso32 := -DCONFIG_VDSO32=1
++  endif
++endif
++
++KBUILD_CFLAGS	+= -mgeneral-regs-only $(lseinstr) $(brokengasinst) $(vdso32)
+ KBUILD_CFLAGS	+= -fno-asynchronous-unwind-tables
+ KBUILD_CFLAGS	+= $(call cc-option, -mpc-relative-literal-loads)
+ KBUILD_CFLAGS	+= -fno-pic
+-KBUILD_AFLAGS	+= $(lseinstr) $(brokengasinst)
++KBUILD_AFLAGS	+= $(lseinstr) $(brokengasinst) $(vdso32)
+ 
+ KBUILD_CFLAGS	+= $(call cc-option,-mabi=lp64)
+ KBUILD_AFLAGS	+= $(call cc-option,-mabi=lp64)
+@@ -212,6 +239,7 @@ Image.gz-dtb: vmlinux scripts dtbs Image.gz
+ PHONY += vdso_install
+ vdso_install:
+ 	$(Q)$(MAKE) $(build)=arch/arm64/kernel/vdso $@
++	$(Q)$(MAKE) $(build)=arch/arm64/kernel/vdso32 $@
+ 
+ # We use MRPROPER_FILES and CLEAN_FILES now
+ archclean:
+@@ -228,6 +256,8 @@ ifeq ($(KBUILD_EXTMOD),)
+ prepare: vdso_prepare
+ vdso_prepare: prepare0
+ 	$(Q)$(MAKE) $(build)=arch/arm64/kernel/vdso include/generated/vdso-offsets.h
++	$(if $(CONFIG_VDSO32),$(Q)$(MAKE) $(build)=arch/arm64/kernel/vdso32 \
++					  include/generated/vdso32-offsets.h)
+ endif
+ 
+ define archhelp
+diff --git a/arch/arm64/include/asm/elf.h b/arch/arm64/include/asm/elf.h
+index 33be513ef..111997fe4 100644
+--- a/arch/arm64/include/asm/elf.h
++++ b/arch/arm64/include/asm/elf.h
+@@ -144,11 +144,12 @@ typedef struct user_fpsimd_state elf_fpregset_t;
+ })
+ 
+ /* update AT_VECTOR_SIZE_ARCH if the number of NEW_AUX_ENT entries changes */
+-#define ARCH_DLINFO							\
++#define _SET_AUX_ENT_VDSO						\
+ do {									\
+ 	NEW_AUX_ENT(AT_SYSINFO_EHDR,					\
+-		    (elf_addr_t)current->mm->context.vdso);		\
++		    (Elf64_Off)current->mm->context.vdso);		\
+ } while (0)
++#define ARCH_DLINFO _SET_AUX_ENT_VDSO
+ 
+ #define ARCH_HAS_SETUP_ADDITIONAL_PAGES
+ struct linux_binprm;
+@@ -196,7 +197,11 @@ typedef compat_elf_greg_t		compat_elf_gregset_t[COMPAT_ELF_NGREG];
+ ({									\
+ 	set_thread_flag(TIF_32BIT);					\
+  })
++#ifdef CONFIG_VDSO32
++#define COMPAT_ARCH_DLINFO		_SET_AUX_ENT_VDSO
++#else
+ #define COMPAT_ARCH_DLINFO
++#endif
+ extern int aarch32_setup_vectors_page(struct linux_binprm *bprm,
+ 				      int uses_interp);
+ #define compat_arch_setup_additional_pages \
+diff --git a/arch/arm64/include/asm/processor.h b/arch/arm64/include/asm/processor.h
+index 3da366cc0..862f5b9bf 100644
+--- a/arch/arm64/include/asm/processor.h
++++ b/arch/arm64/include/asm/processor.h
+@@ -71,9 +71,9 @@
+ 
+ #define STACK_TOP_MAX		TASK_SIZE_64
+ #ifdef CONFIG_COMPAT
+-#define AARCH32_VECTORS_BASE	0xffff0000
++#define AARCH32_KUSER_HELPERS_BASE 0xffff0000
+ #define STACK_TOP		(test_thread_flag(TIF_32BIT) ? \
+-				AARCH32_VECTORS_BASE : STACK_TOP_MAX)
++				AARCH32_KUSER_HELPERS_BASE : STACK_TOP_MAX)
+ #else
+ #define STACK_TOP		STACK_TOP_MAX
+ #endif /* CONFIG_COMPAT */
+diff --git a/arch/arm64/include/asm/signal32.h b/arch/arm64/include/asm/signal32.h
+index 81abea0b7..bcd0e139e 100644
+--- a/arch/arm64/include/asm/signal32.h
++++ b/arch/arm64/include/asm/signal32.h
+@@ -20,7 +20,51 @@
+ #ifdef CONFIG_COMPAT
+ #include <linux/compat.h>
+ 
+-#define AARCH32_KERN_SIGRET_CODE_OFFSET	0x500
++struct compat_sigcontext {
++	/* We always set these two fields to 0 */
++	compat_ulong_t			trap_no;
++	compat_ulong_t			error_code;
++
++	compat_ulong_t			oldmask;
++	compat_ulong_t			arm_r0;
++	compat_ulong_t			arm_r1;
++	compat_ulong_t			arm_r2;
++	compat_ulong_t			arm_r3;
++	compat_ulong_t			arm_r4;
++	compat_ulong_t			arm_r5;
++	compat_ulong_t			arm_r6;
++	compat_ulong_t			arm_r7;
++	compat_ulong_t			arm_r8;
++	compat_ulong_t			arm_r9;
++	compat_ulong_t			arm_r10;
++	compat_ulong_t			arm_fp;
++	compat_ulong_t			arm_ip;
++	compat_ulong_t			arm_sp;
++	compat_ulong_t			arm_lr;
++	compat_ulong_t			arm_pc;
++	compat_ulong_t			arm_cpsr;
++	compat_ulong_t			fault_address;
++};
++
++struct compat_ucontext {
++	compat_ulong_t			uc_flags;
++	compat_uptr_t			uc_link;
++	compat_stack_t			uc_stack;
++	struct compat_sigcontext	uc_mcontext;
++	compat_sigset_t			uc_sigmask;
++	int __unused[32 - (sizeof(compat_sigset_t) / sizeof(int))];
++	compat_ulong_t			uc_regspace[128] __aligned(8);
++};
++
++struct compat_sigframe {
++	struct compat_ucontext		uc;
++	compat_ulong_t			retcode[2];
++};
++
++struct compat_rt_sigframe {
++	struct compat_siginfo		info;
++	struct compat_sigframe		sig;
++};
+ 
+ int compat_setup_frame(int usig, struct ksignal *ksig, sigset_t *set,
+ 		       struct pt_regs *regs);
+diff --git a/arch/arm64/include/asm/vdso.h b/arch/arm64/include/asm/vdso.h
+index 839ce0031..f2a952338 100644
+--- a/arch/arm64/include/asm/vdso.h
++++ b/arch/arm64/include/asm/vdso.h
+@@ -28,6 +28,9 @@
+ #ifndef __ASSEMBLY__
+ 
+ #include <generated/vdso-offsets.h>
++#ifdef CONFIG_VDSO32
++#include <generated/vdso32-offsets.h>
++#endif
+ 
+ #define VDSO_SYMBOL(base, name)						   \
+ ({									   \
+diff --git a/arch/arm64/include/asm/vdso_datapage.h b/arch/arm64/include/asm/vdso_datapage.h
+index f89263c8e..d77697855 100644
+--- a/arch/arm64/include/asm/vdso_datapage.h
++++ b/arch/arm64/include/asm/vdso_datapage.h
+@@ -20,16 +20,37 @@
+ 
+ #ifndef __ASSEMBLY__
+ 
++#ifndef _VDSO_WTM_CLOCK_SEC_T
++#define _VDSO_WTM_CLOCK_SEC_T
++typedef __u64 vdso_wtm_clock_nsec_t;
++#endif
++
++#ifndef _VDSO_XTIME_CLOCK_SEC_T
++#define _VDSO_XTIME_CLOCK_SEC_T
++typedef __u64 vdso_xtime_clock_sec_t;
++#endif
++
++#ifndef _VDSO_RAW_TIME_SEC_T
++#define _VDSO_RAW_TIME_SEC_T
++typedef __u64 vdso_raw_time_sec_t;
++#endif
++
++#define USE_SYSCALL    0x1
++#define USE_SYSCALL_32 0x2
++#define USE_SYSCALL_64 0x4
++
+ struct vdso_data {
+ 	__u64 cs_cycle_last;	/* Timebase at clocksource init */
+-	__u64 raw_time_sec;	/* Raw time */
++	vdso_raw_time_sec_t raw_time_sec;	/* Raw time */
+ 	__u64 raw_time_nsec;
+-	__u64 xtime_clock_sec;	/* Kernel time */
+-	__u64 xtime_clock_nsec;
++	vdso_xtime_clock_sec_t xtime_clock_sec;	/* Kernel time */
++	__u64 xtime_clock_snsec;
+ 	__u64 xtime_coarse_sec;	/* Coarse time */
+ 	__u64 xtime_coarse_nsec;
+ 	__u64 wtm_clock_sec;	/* Wall to monotonic time */
+-	__u64 wtm_clock_nsec;
++	vdso_wtm_clock_nsec_t wtm_clock_nsec;
++	__u32 btm_sec;		/* monotonic to boot time */
++	__u32 btm_nsec;
+ 	__u32 tb_seq_count;	/* Timebase sequence counter */
+ 	/* cs_* members must be adjacent and in this order (ldp accesses) */
+ 	__u32 cs_mono_mult;	/* NTP-adjusted clocksource multiplier */
+@@ -38,7 +59,6 @@ struct vdso_data {
+ 	__u32 tz_minuteswest;	/* Whacky timezone stuff */
+ 	__u32 tz_dsttime;
+ 	__u32 use_syscall;
+-	__u32 hrtimer_res;
+ };
+ 
+ #endif /* !__ASSEMBLY__ */
+diff --git a/arch/arm64/kernel/Makefile b/arch/arm64/kernel/Makefile
+index ebcff46a1..e5fa4001e 100644
+--- a/arch/arm64/kernel/Makefile
++++ b/arch/arm64/kernel/Makefile
+@@ -28,8 +28,12 @@ OBJCOPYFLAGS := --prefix-symbols=__efistub_
+ $(obj)/%.stub.o: $(obj)/%.o FORCE
+ 	$(call if_changed,objcopy)
+ 
+-arm64-obj-$(CONFIG_COMPAT)		+= sys32.o kuser32.o signal32.o 	\
++arm64-obj-$(CONFIG_COMPAT)		+= sys32.o signal32.o	\
+ 					   sys_compat.o entry32.o
++ifneq ($(CONFIG_VDSO32),y)
++arm64-obj-$(CONFIG_COMPAT)		+= sigreturn32.o
++endif
++arm64-obj-$(CONFIG_KUSER_HELPERS)	+= kuser32.o
+ arm64-obj-$(CONFIG_FUNCTION_TRACER)	+= ftrace.o entry-ftrace.o
+ arm64-obj-$(CONFIG_MODULES)		+= arm64ksyms.o module.o
+ arm64-obj-$(CONFIG_ARM64_MODULE_PLTS)	+= module-plts.o
+@@ -64,6 +68,7 @@ endif
+ arm64-obj-$(CONFIG_ARM64_SSBD)		+= ssbd.o
+ 
+ obj-y					+= $(arm64-obj-y) vdso/ probes/
++obj-$(CONFIG_VDSO32)			+= vdso32/
+ obj-m					+= $(arm64-obj-m)
+ head-y					:= head.o
+ extra-y					+= $(head-y) vmlinux.lds
+diff --git a/arch/arm64/kernel/asm-offsets.c b/arch/arm64/kernel/asm-offsets.c
+index 636657ac8..d086afe34 100644
+--- a/arch/arm64/kernel/asm-offsets.c
++++ b/arch/arm64/kernel/asm-offsets.c
+@@ -27,6 +27,7 @@
+ #include <asm/fixmap.h>
+ #include <asm/thread_info.h>
+ #include <asm/memory.h>
++#include <asm/signal32.h>
+ #include <asm/smp_plat.h>
+ #include <asm/suspend.h>
+ #include <asm/vdso_datapage.h>
+@@ -82,6 +83,18 @@ int main(void)
+   DEFINE(S_STACKFRAME,		offsetof(struct pt_regs, stackframe));
+   DEFINE(S_FRAME_SIZE,		sizeof(struct pt_regs));
+   BLANK();
++#ifdef CONFIG_COMPAT
++  DEFINE(COMPAT_SIGFRAME_REGS_OFFSET,
++				offsetof(struct compat_sigframe, uc) +
++				offsetof(struct compat_ucontext, uc_mcontext) +
++				offsetof(struct compat_sigcontext, arm_r0));
++  DEFINE(COMPAT_RT_SIGFRAME_REGS_OFFSET,
++				offsetof(struct compat_rt_sigframe, sig) +
++				offsetof(struct compat_sigframe, uc) +
++				offsetof(struct compat_ucontext, uc_mcontext) +
++				offsetof(struct compat_sigcontext, arm_r0));
++  BLANK();
++#endif
+   DEFINE(MM_CONTEXT_ID,		offsetof(struct mm_struct, context.id.counter));
+   BLANK();
+   DEFINE(VMA_VM_MM,		offsetof(struct vm_area_struct, vm_mm));
+@@ -95,40 +108,6 @@ int main(void)
+   DEFINE(DMA_TO_DEVICE,		DMA_TO_DEVICE);
+   DEFINE(DMA_FROM_DEVICE,	DMA_FROM_DEVICE);
+   BLANK();
+-  DEFINE(CLOCK_REALTIME,	CLOCK_REALTIME);
+-  DEFINE(CLOCK_MONOTONIC,	CLOCK_MONOTONIC);
+-  DEFINE(CLOCK_MONOTONIC_RAW,	CLOCK_MONOTONIC_RAW);
+-  DEFINE(CLOCK_REALTIME_RES,	offsetof(struct vdso_data, hrtimer_res));
+-  DEFINE(CLOCK_REALTIME_COARSE,	CLOCK_REALTIME_COARSE);
+-  DEFINE(CLOCK_MONOTONIC_COARSE,CLOCK_MONOTONIC_COARSE);
+-  DEFINE(CLOCK_COARSE_RES,	LOW_RES_NSEC);
+-  DEFINE(NSEC_PER_SEC,		NSEC_PER_SEC);
+-  BLANK();
+-  DEFINE(VDSO_CS_CYCLE_LAST,	offsetof(struct vdso_data, cs_cycle_last));
+-  DEFINE(VDSO_RAW_TIME_SEC,	offsetof(struct vdso_data, raw_time_sec));
+-  DEFINE(VDSO_RAW_TIME_NSEC,	offsetof(struct vdso_data, raw_time_nsec));
+-  DEFINE(VDSO_XTIME_CLK_SEC,	offsetof(struct vdso_data, xtime_clock_sec));
+-  DEFINE(VDSO_XTIME_CLK_NSEC,	offsetof(struct vdso_data, xtime_clock_nsec));
+-  DEFINE(VDSO_XTIME_CRS_SEC,	offsetof(struct vdso_data, xtime_coarse_sec));
+-  DEFINE(VDSO_XTIME_CRS_NSEC,	offsetof(struct vdso_data, xtime_coarse_nsec));
+-  DEFINE(VDSO_WTM_CLK_SEC,	offsetof(struct vdso_data, wtm_clock_sec));
+-  DEFINE(VDSO_WTM_CLK_NSEC,	offsetof(struct vdso_data, wtm_clock_nsec));
+-  DEFINE(VDSO_TB_SEQ_COUNT,	offsetof(struct vdso_data, tb_seq_count));
+-  DEFINE(VDSO_CS_MONO_MULT,	offsetof(struct vdso_data, cs_mono_mult));
+-  DEFINE(VDSO_CS_RAW_MULT,	offsetof(struct vdso_data, cs_raw_mult));
+-  DEFINE(VDSO_CS_SHIFT,		offsetof(struct vdso_data, cs_shift));
+-  DEFINE(VDSO_TZ_MINWEST,	offsetof(struct vdso_data, tz_minuteswest));
+-  DEFINE(VDSO_TZ_DSTTIME,	offsetof(struct vdso_data, tz_dsttime));
+-  DEFINE(VDSO_USE_SYSCALL,	offsetof(struct vdso_data, use_syscall));
+-  BLANK();
+-  DEFINE(TVAL_TV_SEC,		offsetof(struct timeval, tv_sec));
+-  DEFINE(TVAL_TV_USEC,		offsetof(struct timeval, tv_usec));
+-  DEFINE(TSPEC_TV_SEC,		offsetof(struct timespec, tv_sec));
+-  DEFINE(TSPEC_TV_NSEC,		offsetof(struct timespec, tv_nsec));
+-  BLANK();
+-  DEFINE(TZ_MINWEST,		offsetof(struct timezone, tz_minuteswest));
+-  DEFINE(TZ_DSTTIME,		offsetof(struct timezone, tz_dsttime));
+-  BLANK();
+   DEFINE(CPU_BOOT_STACK,	offsetof(struct secondary_data, stack));
+   DEFINE(CPU_BOOT_TASK,		offsetof(struct secondary_data, task));
+   BLANK();
+diff --git a/arch/arm64/kernel/kuser32.S b/arch/arm64/kernel/kuser32.S
+index 997e6b27f..d15b5c293 100644
+--- a/arch/arm64/kernel/kuser32.S
++++ b/arch/arm64/kernel/kuser32.S
+@@ -20,16 +20,13 @@
+  *
+  * AArch32 user helpers.
+  *
+- * Each segment is 32-byte aligned and will be moved to the top of the high
+- * vector page.  New segments (if ever needed) must be added in front of
+- * existing ones.  This mechanism should be used only for things that are
+- * really small and justified, and not be abused freely.
++ * These helpers are provided for compatibility with AArch32 binaries that
++ * still need them. They are installed at a fixed address by
++ * aarch32_setup_additional_pages().
+  *
+  * See Documentation/arm/kernel_user_helpers.txt for formal definitions.
+  */
+ 
+-#include <asm/unistd.h>
+-
+ 	.align	5
+ 	.globl	__kuser_helper_start
+ __kuser_helper_start:
+@@ -77,42 +74,3 @@ __kuser_helper_version:			// 0xffff0ffc
+ 	.word	((__kuser_helper_end - __kuser_helper_start) >> 5)
+ 	.globl	__kuser_helper_end
+ __kuser_helper_end:
+-
+-/*
+- * AArch32 sigreturn code
+- *
+- * For ARM syscalls, the syscall number has to be loaded into r7.
+- * We do not support an OABI userspace.
+- *
+- * For Thumb syscalls, we also pass the syscall number via r7. We therefore
+- * need two 16-bit instructions.
+- */
+-	.globl __aarch32_sigret_code_start
+-__aarch32_sigret_code_start:
+-
+-	/*
+-	 * ARM Code
+-	 */
+-	.byte	__NR_compat_sigreturn, 0x70, 0xa0, 0xe3	// mov	r7, #__NR_compat_sigreturn
+-	.byte	__NR_compat_sigreturn, 0x00, 0x00, 0xef	// svc	#__NR_compat_sigreturn
+-
+-	/*
+-	 * Thumb code
+-	 */
+-	.byte	__NR_compat_sigreturn, 0x27			// svc	#__NR_compat_sigreturn
+-	.byte	__NR_compat_sigreturn, 0xdf			// mov	r7, #__NR_compat_sigreturn
+-
+-	/*
+-	 * ARM code
+-	 */
+-	.byte	__NR_compat_rt_sigreturn, 0x70, 0xa0, 0xe3	// mov	r7, #__NR_compat_rt_sigreturn
+-	.byte	__NR_compat_rt_sigreturn, 0x00, 0x00, 0xef	// svc	#__NR_compat_rt_sigreturn
+-
+-	/*
+-	 * Thumb code
+-	 */
+-	.byte	__NR_compat_rt_sigreturn, 0x27			// svc	#__NR_compat_rt_sigreturn
+-	.byte	__NR_compat_rt_sigreturn, 0xdf			// mov	r7, #__NR_compat_rt_sigreturn
+-
+-        .globl __aarch32_sigret_code_end
+-__aarch32_sigret_code_end:
+diff --git a/arch/arm64/kernel/signal32.c b/arch/arm64/kernel/signal32.c
+index 3832750ce..bf9496f0a 100644
+--- a/arch/arm64/kernel/signal32.c
++++ b/arch/arm64/kernel/signal32.c
+@@ -28,42 +28,7 @@
+ #include <asm/signal32.h>
+ #include <linux/uaccess.h>
+ #include <asm/unistd.h>
+-
+-struct compat_sigcontext {
+-	/* We always set these two fields to 0 */
+-	compat_ulong_t			trap_no;
+-	compat_ulong_t			error_code;
+-
+-	compat_ulong_t			oldmask;
+-	compat_ulong_t			arm_r0;
+-	compat_ulong_t			arm_r1;
+-	compat_ulong_t			arm_r2;
+-	compat_ulong_t			arm_r3;
+-	compat_ulong_t			arm_r4;
+-	compat_ulong_t			arm_r5;
+-	compat_ulong_t			arm_r6;
+-	compat_ulong_t			arm_r7;
+-	compat_ulong_t			arm_r8;
+-	compat_ulong_t			arm_r9;
+-	compat_ulong_t			arm_r10;
+-	compat_ulong_t			arm_fp;
+-	compat_ulong_t			arm_ip;
+-	compat_ulong_t			arm_sp;
+-	compat_ulong_t			arm_lr;
+-	compat_ulong_t			arm_pc;
+-	compat_ulong_t			arm_cpsr;
+-	compat_ulong_t			fault_address;
+-};
+-
+-struct compat_ucontext {
+-	compat_ulong_t			uc_flags;
+-	compat_uptr_t			uc_link;
+-	compat_stack_t			uc_stack;
+-	struct compat_sigcontext	uc_mcontext;
+-	compat_sigset_t			uc_sigmask;
+-	int		__unused[32 - (sizeof (compat_sigset_t) / sizeof (int))];
+-	compat_ulong_t	uc_regspace[128] __attribute__((__aligned__(8)));
+-};
++#include <asm/vdso.h>
+ 
+ struct compat_vfp_sigframe {
+ 	compat_ulong_t	magic;
+@@ -91,16 +56,6 @@ struct compat_aux_sigframe {
+ 	unsigned long			end_magic;
+ } __attribute__((__aligned__(8)));
+ 
+-struct compat_sigframe {
+-	struct compat_ucontext	uc;
+-	compat_ulong_t		retcode[2];
+-};
+-
+-struct compat_rt_sigframe {
+-	struct compat_siginfo info;
+-	struct compat_sigframe sig;
+-};
+-
+ #define _BLOCKABLE (~(sigmask(SIGKILL) | sigmask(SIGSTOP)))
+ 
+ static inline int put_sigset_t(compat_sigset_t __user *uset, sigset_t *set)
+@@ -482,14 +437,27 @@ static void compat_setup_return(struct pt_regs *regs, struct k_sigaction *ka,
+ 		retcode = ptr_to_compat(ka->sa.sa_restorer);
+ 	} else {
+ 		/* Set up sigreturn pointer */
++#ifdef CONFIG_VDSO32
++		void *vdso_base = current->mm->context.vdso;
++		void *trampoline =
++			(ka->sa.sa_flags & SA_SIGINFO
++			 ? (thumb
++			    ? VDSO_SYMBOL(vdso_base, compat_rt_sigreturn_thumb)
++			    : VDSO_SYMBOL(vdso_base, compat_rt_sigreturn_arm))
++			 : (thumb
++			    ? VDSO_SYMBOL(vdso_base, compat_sigreturn_thumb)
++			    : VDSO_SYMBOL(vdso_base, compat_sigreturn_arm)));
++
++		retcode = ptr_to_compat(trampoline) + thumb;
++#else
++		void *sigreturn_base = current->mm->context.vdso;
+ 		unsigned int idx = thumb << 1;
+ 
+ 		if (ka->sa.sa_flags & SA_SIGINFO)
+ 			idx += 3;
+ 
+-		retcode = AARCH32_VECTORS_BASE +
+-			  AARCH32_KERN_SIGRET_CODE_OFFSET +
+-			  (idx << 2) + thumb;
++		retcode = ptr_to_compat(sigreturn_base) + (idx << 2) + thumb;
++#endif
+ 	}
+ 
+ 	regs->regs[0]	= usig;
+diff --git a/arch/arm64/kernel/sigreturn32.S b/arch/arm64/kernel/sigreturn32.S
+new file mode 100644
+index 000000000..6ecda4d84
+--- /dev/null
++++ b/arch/arm64/kernel/sigreturn32.S
+@@ -0,0 +1,67 @@
++/*
++ * sigreturn trampolines for AArch32.
++ *
++ * Copyright (C) 2005-2011 Nicolas Pitre <nico@fluxnic.net>
++ * Copyright (C) 2012 ARM Ltd.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ *
++ * AArch32 sigreturn code
++ *
++ * For ARM syscalls, the syscall number has to be loaded into r7.
++ * We do not support an OABI userspace.
++ *
++ * For Thumb syscalls, we also pass the syscall number via r7. We therefore
++ * need two 16-bit instructions.
++ */
++
++#include <asm/unistd.h>
++
++	.globl __aarch32_sigret_code_start
++__aarch32_sigret_code_start:
++
++	/*
++	 * ARM Code
++	 */
++	// mov	r7, #__NR_compat_sigreturn
++	.byte	__NR_compat_sigreturn, 0x70, 0xa0, 0xe3
++	// svc	#__NR_compat_sigreturn
++	.byte	__NR_compat_sigreturn, 0x00, 0x00, 0xef
++
++	/*
++	 * Thumb code
++	 */
++	// svc	#__NR_compat_sigreturn
++	.byte	__NR_compat_sigreturn, 0x27
++	// mov	r7, #__NR_compat_sigreturn
++	.byte	__NR_compat_sigreturn, 0xdf
++
++	/*
++	 * ARM code
++	 */
++	// mov	r7, #__NR_compat_rt_sigreturn
++	.byte	__NR_compat_rt_sigreturn, 0x70, 0xa0, 0xe3
++	// svc	#__NR_compat_rt_sigreturn
++	.byte	__NR_compat_rt_sigreturn, 0x00, 0x00, 0xef
++
++	/*
++	 * Thumb code
++	 */
++	// svc	#__NR_compat_rt_sigreturn
++	.byte	__NR_compat_rt_sigreturn, 0x27
++	// mov	r7, #__NR_compat_rt_sigreturn
++	.byte	__NR_compat_rt_sigreturn, 0xdf
++
++        .globl __aarch32_sigret_code_end
++__aarch32_sigret_code_end:
+diff --git a/arch/arm64/kernel/vdso.c b/arch/arm64/kernel/vdso.c
+index ec0bb588d..bb09b4662 100644
+--- a/arch/arm64/kernel/vdso.c
++++ b/arch/arm64/kernel/vdso.c
+@@ -1,5 +1,7 @@
+ /*
+- * VDSO implementation for AArch64 and vector page setup for AArch32.
++ * Additional userspace pages setup for AArch64 and AArch32.
++ *  - AArch64: vDSO pages setup, vDSO data page update.
++ *  - AArch32: sigreturn and kuser helpers pages setup.
+  *
+  * Copyright (C) 2012 ARM Limited
+  *
+@@ -26,6 +28,7 @@
+ #include <linux/gfp.h>
+ #include <linux/kernel.h>
+ #include <linux/mm.h>
++#include <linux/module.h>
+ #include <linux/sched.h>
+ #include <linux/signal.h>
+ #include <linux/slab.h>
+@@ -37,8 +40,24 @@
+ #include <asm/vdso.h>
+ #include <asm/vdso_datapage.h>
+ 
+-extern char vdso_start[], vdso_end[];
+-static unsigned long vdso_pages __ro_after_init;
++#ifdef USE_SYSCALL
++#if defined(__LP64__)
++static int enable_64 = 1;
++module_param(enable_64, int, 0600);
++MODULE_PARM_DESC(enable_64, "enable vDSO for aarch64 0=off");
++#endif
++#if (!defined(__LP64) || (defined(CONFIG_COMPAT) && defined(CONFIG_VDSO32)))
++static int enable_32 = 1;
++module_param(enable_32, int, 0600);
++MODULE_PARM_DESC(enable_32, "enable vDSO for aarch64 0=off");
++#endif
++#endif
++
++struct vdso_mappings {
++	unsigned long num_code_pages;
++	struct vm_special_mapping data_mapping;
++	struct vm_special_mapping code_mapping;
++};
+ 
+ /*
+  * The vDSO data page.
+@@ -53,166 +72,265 @@ struct vdso_data *vdso_data = &vdso_data_store.data;
+ /*
+  * Create and map the vectors page for AArch32 tasks.
+  */
+-static struct page *vectors_page[1] __ro_after_init;
++#if !defined(CONFIG_VDSO32) || defined(CONFIG_KUSER_HELPERS)
++static struct page *vectors_page[] __ro_after_init;
++static const struct vm_special_mapping compat_vdso_spec[] = {
++	{
++		/* Must be named [sigpage] for compatibility with arm. */
++		.name	= "[sigpage]",
++		.pages	= &vectors_page[0],
++	},
++#ifdef CONFIG_KUSER_HELPERS
++	{
++		.name	= "[kuserhelpers]",
++		.pages	= &vectors_page[1],
++	},
++#endif
++};
++static struct page *vectors_page[ARRAY_SIZE(compat_vdso_spec)] __ro_after_init;
++#endif
+ 
+ static int __init alloc_vectors_page(void)
+ {
++#ifdef CONFIG_KUSER_HELPERS
+ 	extern char __kuser_helper_start[], __kuser_helper_end[];
+-	extern char __aarch32_sigret_code_start[], __aarch32_sigret_code_end[];
+-
+-	int kuser_sz = __kuser_helper_end - __kuser_helper_start;
+-	int sigret_sz = __aarch32_sigret_code_end - __aarch32_sigret_code_start;
+-	unsigned long vpage;
++	size_t kuser_sz = __kuser_helper_end - __kuser_helper_start;
++	unsigned long kuser_vpage;
++#endif
+ 
+-	vpage = get_zeroed_page(GFP_ATOMIC);
++#ifndef CONFIG_VDSO32
++	extern char __aarch32_sigret_code_start[], __aarch32_sigret_code_end[];
++	size_t sigret_sz =
++		__aarch32_sigret_code_end - __aarch32_sigret_code_start;
++	unsigned long sigret_vpage;
+ 
+-	if (!vpage)
++	sigret_vpage = get_zeroed_page(GFP_ATOMIC);
++	if (!sigret_vpage)
+ 		return -ENOMEM;
++#endif
++
++#ifdef CONFIG_KUSER_HELPERS
++	kuser_vpage = get_zeroed_page(GFP_ATOMIC);
++	if (!kuser_vpage) {
++#ifndef CONFIG_VDSO32
++		free_page(sigret_vpage);
++#endif
++		return -ENOMEM;
++	}
++#endif
+ 
+-	/* kuser helpers */
+-	memcpy((void *)vpage + 0x1000 - kuser_sz, __kuser_helper_start,
+-		kuser_sz);
+-
++#ifndef CONFIG_VDSO32
+ 	/* sigreturn code */
+-	memcpy((void *)vpage + AARCH32_KERN_SIGRET_CODE_OFFSET,
+-               __aarch32_sigret_code_start, sigret_sz);
++	memcpy((void *)sigret_vpage, __aarch32_sigret_code_start, sigret_sz);
++	flush_icache_range(sigret_vpage, sigret_vpage + PAGE_SIZE);
++	vectors_page[0] = virt_to_page(sigret_vpage);
++#endif
+ 
+-	flush_icache_range(vpage, vpage + PAGE_SIZE);
+-	vectors_page[0] = virt_to_page(vpage);
++#ifdef CONFIG_KUSER_HELPERS
++	/* kuser helpers */
++	memcpy((void *)kuser_vpage + 0x1000 - kuser_sz, __kuser_helper_start,
++		kuser_sz);
++	flush_icache_range(kuser_vpage, kuser_vpage + PAGE_SIZE);
++	vectors_page[1] = virt_to_page(kuser_vpage);
++#endif
+ 
+ 	return 0;
+ }
+ arch_initcall(alloc_vectors_page);
+ 
++#ifndef CONFIG_VDSO32
+ int aarch32_setup_vectors_page(struct linux_binprm *bprm, int uses_interp)
+ {
+ 	struct mm_struct *mm = current->mm;
+-	unsigned long addr = AARCH32_VECTORS_BASE;
+-	static const struct vm_special_mapping spec = {
+-		.name	= "[vectors]",
+-		.pages	= vectors_page,
+-
+-	};
++	unsigned long addr;
+ 	void *ret;
+ 
+ 	if (down_write_killable(&mm->mmap_sem))
+ 		return -EINTR;
+-	current->mm->context.vdso = (void *)addr;
++	addr = get_unmapped_area(NULL, 0, PAGE_SIZE, 0, 0);
++	if (IS_ERR_VALUE(addr)) {
++		ret = ERR_PTR(addr);
++		goto out;
++	}
+ 
+-	/* Map vectors page at the high address. */
+ 	ret = _install_special_mapping(mm, addr, PAGE_SIZE,
+-				       VM_READ|VM_EXEC|VM_MAYREAD|VM_MAYEXEC,
+-				       &spec);
++				       VM_READ|VM_EXEC|
++				       VM_MAYREAD|VM_MAYWRITE|VM_MAYEXEC,
++				       &compat_vdso_spec[0]);
++	if (IS_ERR(ret))
++		goto out;
+ 
++	current->mm->context.vdso = (void *)addr;
++
++#ifdef CONFIG_KUSER_HELPERS
++	/* Map the kuser helpers at the ABI-defined high address. */
++	ret = _install_special_mapping(mm, AARCH32_KUSER_HELPERS_BASE,
++				       PAGE_SIZE,
++				       VM_READ|VM_EXEC|VM_MAYREAD|VM_MAYEXEC,
++				       &compat_vdso_spec[1]);
++#endif
++out:
+ 	up_write(&mm->mmap_sem);
+ 
+ 	return PTR_ERR_OR_ZERO(ret);
+ }
++#endif /* !CONFIG_VDSO32 */
+ #endif /* CONFIG_COMPAT */
+ 
+-static int vdso_mremap(const struct vm_special_mapping *sm,
+-		struct vm_area_struct *new_vma)
+-{
+-	unsigned long new_size = new_vma->vm_end - new_vma->vm_start;
+-	unsigned long vdso_size = vdso_end - vdso_start;
+-
+-	if (vdso_size != new_size)
+-		return -EINVAL;
+-
+-	current->mm->context.vdso = (void *)new_vma->vm_start;
+-
+-	return 0;
+-}
+-
+-static struct vm_special_mapping vdso_spec[2] __ro_after_init = {
+-	{
+-		.name	= "[vvar]",
+-	},
+-	{
+-		.name	= "[vdso]",
+-		.mremap = vdso_mremap,
+-	},
+-};
+-
+-static int __init vdso_init(void)
++static int __init vdso_mappings_init(const char *name,
++				     const char *code_start,
++				     const char *code_end,
++				     struct vdso_mappings *mappings)
+ {
+-	int i;
++	unsigned long i, vdso_pages;
+ 	struct page **vdso_pagelist;
+ 	unsigned long pfn;
+ 
+-	if (memcmp(vdso_start, "\177ELF", 4)) {
+-		pr_err("vDSO is not a valid ELF object!\n");
++	if (memcmp(code_start, "\177ELF", 4)) {
++		pr_err("%sis not a valid ELF object!\n", name);
+ 		return -EINVAL;
+ 	}
+ 
+-	vdso_pages = (vdso_end - vdso_start) >> PAGE_SHIFT;
+-	pr_info("vdso: %ld pages (%ld code @ %p, %ld data @ %p)\n",
+-		vdso_pages + 1, vdso_pages, vdso_start, 1L, vdso_data);
++	vdso_pages = (code_end - code_start) >> PAGE_SHIFT;
++	pr_info("%s: %ld pages (%ld code @ %p, %ld data @ %p)\n",
++		name, vdso_pages + 1, vdso_pages, code_start, 1L, vdso_data);
+ 
+ 	/* Allocate the vDSO pagelist, plus a page for the data. */
+-	vdso_pagelist = kcalloc(vdso_pages + 1, sizeof(struct page *),
+-				GFP_KERNEL);
++	/*
++	 * Allocate space for storing pointers to the vDSO code pages + the
++	 * data page. The pointers must have the same lifetime as the mappings,
++	 * which are static, so there is no need to keep track of the pointer
++	 * array to free it.
++	 */
++	vdso_pagelist = kmalloc_array(vdso_pages + 1, sizeof(struct page *),
++				      GFP_KERNEL);
+ 	if (vdso_pagelist == NULL)
+ 		return -ENOMEM;
+ 
+ 	/* Grab the vDSO data page. */
+ 	vdso_pagelist[0] = phys_to_page(__pa_symbol(vdso_data));
+ 
+-
+ 	/* Grab the vDSO code pages. */
+-	pfn = sym_to_pfn(vdso_start);
++	pfn = sym_to_pfn(code_start);
+ 
+ 	for (i = 0; i < vdso_pages; i++)
+ 		vdso_pagelist[i + 1] = pfn_to_page(pfn + i);
+ 
+-	vdso_spec[0].pages = &vdso_pagelist[0];
+-	vdso_spec[1].pages = &vdso_pagelist[1];
++	/* Populate the special mapping structures */
++	mappings->data_mapping = (struct vm_special_mapping) {
++		.name   = "[vvar]",
++		.pages  = &vdso_pagelist[0],
++	};
++
++	mappings->code_mapping = (struct vm_special_mapping) {
++		.name   = "[vdso]",
++		.pages  = &vdso_pagelist[1],
++	};
++
++	mappings->num_code_pages = vdso_pages;
+ 
+ 	return 0;
+ }
++
++#ifdef CONFIG_COMPAT
++#ifdef CONFIG_VDSO32
++
++static struct vdso_mappings vdso32_mappings __ro_after_init;
++
++static int __init vdso32_init(void)
++{
++	extern char vdso32_start[], vdso32_end[];
++
++	return vdso_mappings_init("vdso32", vdso32_start, vdso32_end,
++				  &vdso32_mappings);
++}
++arch_initcall(vdso32_init);
++
++#endif /* CONFIG_VDSO32 */
++#endif /* CONFIG_COMPAT */
++
++static struct vdso_mappings vdso_mappings __ro_after_init;
++
++static int __init vdso_init(void)
++{
++	extern char vdso_start[], vdso_end[];
++
++	return vdso_mappings_init("vdso", vdso_start, vdso_end,
++				  &vdso_mappings);
++}
+ arch_initcall(vdso_init);
+ 
+-int arch_setup_additional_pages(struct linux_binprm *bprm,
+-				int uses_interp)
++static int vdso_setup(struct mm_struct *mm,
++		      const struct vdso_mappings *mappings)
+ {
+-	struct mm_struct *mm = current->mm;
+ 	unsigned long vdso_base, vdso_text_len, vdso_mapping_len;
+ 	void *ret;
+ 
+-	vdso_text_len = vdso_pages << PAGE_SHIFT;
++	vdso_text_len = mappings->num_code_pages << PAGE_SHIFT;
+ 	/* Be sure to map the data page */
+ 	vdso_mapping_len = vdso_text_len + PAGE_SIZE;
+ 
+-	if (down_write_killable(&mm->mmap_sem))
+-		return -EINTR;
+ 	vdso_base = get_unmapped_area(NULL, 0, vdso_mapping_len, 0, 0);
+-	if (IS_ERR_VALUE(vdso_base)) {
+-		ret = ERR_PTR(vdso_base);
+-		goto up_fail;
+-	}
++	if (IS_ERR_VALUE(vdso_base))
++		return PTR_ERR_OR_ZERO(ERR_PTR(vdso_base));
++
+ 	ret = _install_special_mapping(mm, vdso_base, PAGE_SIZE,
+ 				       VM_READ|VM_MAYREAD,
+-				       &vdso_spec[0]);
++				       &mappings->data_mapping);
+ 	if (IS_ERR(ret))
+-		goto up_fail;
++		return PTR_ERR_OR_ZERO(ret);
+ 
+ 	vdso_base += PAGE_SIZE;
+-	mm->context.vdso = (void *)vdso_base;
+ 	ret = _install_special_mapping(mm, vdso_base, vdso_text_len,
+ 				       VM_READ|VM_EXEC|
+ 				       VM_MAYREAD|VM_MAYWRITE|VM_MAYEXEC,
+-				       &vdso_spec[1]);
+-	if (IS_ERR(ret))
+-		goto up_fail;
++				       &mappings->code_mapping);
++	if (!IS_ERR(ret))
++		mm->context.vdso = (void *)vdso_base;
++
++	return PTR_ERR_OR_ZERO(ret);
++}
++
++#ifdef CONFIG_COMPAT
++#ifdef CONFIG_VDSO32
++int aarch32_setup_vectors_page(struct linux_binprm *bprm, int uses_interp)
++{
++	struct mm_struct *mm = current->mm;
++	void *ret;
++
++	if (down_write_killable(&mm->mmap_sem))
++		return -EINTR;
+ 
++	ret = ERR_PTR(vdso_setup(mm, &vdso32_mappings));
++#ifdef CONFIG_KUSER_HELPERS
++	if (!IS_ERR(ret))
++		/* Map the kuser helpers at the ABI-defined high address. */
++		ret = _install_special_mapping(mm, AARCH32_KUSER_HELPERS_BASE,
++					       PAGE_SIZE,
++					       VM_READ|VM_EXEC|
++					       VM_MAYREAD|VM_MAYEXEC,
++					       &compat_vdso_spec[1]);
++#endif
+ 
+ 	up_write(&mm->mmap_sem);
+-	return 0;
+ 
+-up_fail:
+-	mm->context.vdso = NULL;
++	return PTR_ERR_OR_ZERO(ret);
++}
++#endif /* CONFIG_VDSO32 */
++#endif /* CONFIG_COMPAT */
++
++int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
++{
++	struct mm_struct *mm = current->mm;
++	int ret;
++
++	if (down_write_killable(&mm->mmap_sem))
++		return -EINTR;
++
++	ret = vdso_setup(mm, &vdso_mappings);
++
+ 	up_write(&mm->mmap_sem);
+-	return PTR_ERR(ret);
++	return ret;
+ }
+ 
+ /*
+@@ -222,6 +340,23 @@ void update_vsyscall(struct timekeeper *tk)
+ {
+ 	u32 use_syscall = !tk->tkr_mono.clock->archdata.vdso_direct;
+ 
++#ifdef USE_SYSCALL
++	if (use_syscall) {
++		use_syscall = USE_SYSCALL | USE_SYSCALL_32 | USE_SYSCALL_64;
++	} else {
++#if (defined(__LP64__))
++		if (!enable_64)
++#endif
++			use_syscall = USE_SYSCALL_64;
++#if (!defined(__LP64) || (defined(CONFIG_COMPAT) && defined(CONFIG_VDSO32)))
++		if (!enable_32)
++#endif
++			use_syscall |= USE_SYSCALL_32;
++		if (use_syscall == (USE_SYSCALL_32 | USE_SYSCALL_64))
++			use_syscall |= USE_SYSCALL;
++	}
++#endif
++
+ 	++vdso_data->tb_seq_count;
+ 	smp_wmb();
+ 
+@@ -232,20 +367,25 @@ void update_vsyscall(struct timekeeper *tk)
+ 	vdso_data->wtm_clock_sec		= tk->wall_to_monotonic.tv_sec;
+ 	vdso_data->wtm_clock_nsec		= tk->wall_to_monotonic.tv_nsec;
+ 
+-	/* Read without the seqlock held by clock_getres() */
+-	WRITE_ONCE(vdso_data->hrtimer_res, hrtimer_resolution);
+-
++#ifdef USE_SYSCALL
++	if (!(use_syscall & USE_SYSCALL)) {
++#else
+ 	if (!use_syscall) {
++#endif
++		struct timespec btm = ktime_to_timespec(tk->offs_boot);
++
+ 		/* tkr_mono.cycle_last == tkr_raw.cycle_last */
+ 		vdso_data->cs_cycle_last	= tk->tkr_mono.cycle_last;
+ 		vdso_data->raw_time_sec         = tk->raw_sec;
+ 		vdso_data->raw_time_nsec        = tk->tkr_raw.xtime_nsec;
+ 		vdso_data->xtime_clock_sec	= tk->xtime_sec;
+-		vdso_data->xtime_clock_nsec	= tk->tkr_mono.xtime_nsec;
++		vdso_data->xtime_clock_snsec	= tk->tkr_mono.xtime_nsec;
+ 		vdso_data->cs_mono_mult		= tk->tkr_mono.mult;
+ 		vdso_data->cs_raw_mult		= tk->tkr_raw.mult;
+ 		/* tkr_mono.shift == tkr_raw.shift */
+ 		vdso_data->cs_shift		= tk->tkr_mono.shift;
++		vdso_data->btm_sec		= btm.tv_sec;
++		vdso_data->btm_nsec		= btm.tv_nsec;
+ 	}
+ 
+ 	smp_wmb();
+diff --git a/arch/arm64/kernel/vdso/Makefile b/arch/arm64/kernel/vdso/Makefile
+index cd3cdd4d4..cdf7c4005 100644
+--- a/arch/arm64/kernel/vdso/Makefile
++++ b/arch/arm64/kernel/vdso/Makefile
+@@ -6,20 +6,38 @@
+ # Heavily based on the vDSO Makefiles for other archs.
+ #
+ 
+-obj-vdso := gettimeofday.o note.o sigreturn.o
++obj-vdso-s := note.o sigreturn.o
++obj-vdso-c := vgettimeofday.o
+ 
+ # Build rules
+-targets := $(obj-vdso) vdso.so vdso.so.dbg
+-obj-vdso := $(addprefix $(obj)/, $(obj-vdso))
++targets := $(obj-vdso-s) $(obj-vdso-c) vdso.so vdso.so.dbg
++obj-vdso-s := $(addprefix $(obj)/, $(obj-vdso-s))
++obj-vdso-c := $(addprefix $(obj)/, $(obj-vdso-c))
++obj-vdso   := $(obj-vdso-c) $(obj-vdso-s)
+ 
+ ldflags-y := -shared -nostdlib -soname=linux-vdso.so.1  --hash-style=sysv \
+ 		--build-id -n -T
+-ccflags-y += $(DISABLE_LTO)
++ccflags-y := -fno-stack-protector
++ccflags-y += -DDISABLE_BRANCH_PROFILING -ffixed-x18
++ccflags-y += $(call cc-option, -fno-whole-program)
++
++# Force -O2 to avoid libgcc dependencies
++CFLAGS_REMOVE_vgettimeofday.o = -pg -Os
++CFLAGS_vgettimeofday.o = -fPIC
++ifeq ($(cc-name),clang)
++CFLAGS_vgettimeofday.o = -O3
++else
++CFLAGS_vgettimeofday.o = -O2
++CFLAGS_vgettimeofday.o += -mcmodel=tiny
++endif
+ 
+ CFLAGS_REMOVE_vgettimeofday.o += $(CC_FLAGS_SCS)
+ 
+ # Disable gcov profiling for VDSO code
+ GCOV_PROFILE := n
++KASAN_SANITIZE := n
++UBSAN_SANITIZE := n
++KCOV_INSTRUMENT := n
+ 
+ obj-y += vdso.o
+ extra-y += vdso.lds
+@@ -48,10 +66,15 @@ include/generated/vdso-offsets.h: $(obj)/vdso.so.dbg FORCE
+ 	$(call if_changed,vdsosym)
+ 
+ # Assembly rules for the .S files
+-$(obj-vdso): %.o: %.S FORCE
++$(obj-vdso-s): %.o: %.S FORCE
+ 	$(call if_changed_dep,vdsoas)
+ 
++$(obj-vdso-c): %.o: %.c FORCE
++	$(call if_changed_dep,vdsocc)
++
+ # Actual build commands
++quiet_cmd_vdsocc = VDSOC   $@
++      cmd_vdsocc = ${CC} $(c_flags) -c -o $@ $<
+ quiet_cmd_vdsoas = VDSOA   $@
+       cmd_vdsoas = $(CC) $(a_flags) -c -o $@ $<
+ 
+diff --git a/arch/arm64/kernel/vdso/compiler.h b/arch/arm64/kernel/vdso/compiler.h
+new file mode 100644
+index 000000000..fb2754564
+--- /dev/null
++++ b/arch/arm64/kernel/vdso/compiler.h
+@@ -0,0 +1,70 @@
++/*
++ * Userspace implementations of fallback calls
++ *
++ * Copyright (C) 2017 Cavium, Inc.
++ * Copyright (C) 2012 ARM Limited
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ * Author: Will Deacon <will.deacon@arm.com>
++ * Rewriten into C by: Andrew Pinski <apinski@cavium.com>
++ */
++
++#ifndef __VDSO_COMPILER_H
++#define __VDSO_COMPILER_H
++
++#include <asm/processor.h>	/* for cpu_relax()			*/
++#include <asm/sysreg.h>		/* for read_sysreg()			*/
++#include <asm/unistd.h>
++#include <linux/compiler.h>
++#include <linux/hrtimer.h>	/* for LOW_RES_NSEC and MONOTONIC_RES_NSEC */
++
++#ifdef CONFIG_ARM_ARCH_TIMER
++#define ARCH_PROVIDES_TIMER
++#endif
++
++#define DEFINE_FALLBACK(name, type_arg1, name_arg1, type_arg2, name_arg2) \
++static notrace long name##_fallback(type_arg1 _##name_arg1,		  \
++				    type_arg2 _##name_arg2)		  \
++{									  \
++	register type_arg1 name_arg1 asm("x0") = _##name_arg1;		  \
++	register type_arg2 name_arg2 asm("x1") = _##name_arg2;		  \
++	register long ret asm ("x0");					  \
++	register long nr asm("x8") = __NR_##name;			  \
++									  \
++	asm volatile(							  \
++	"	svc #0\n"						  \
++	: "=r" (ret)							  \
++	: "r" (name_arg1), "r" (name_arg2), "r" (nr)			  \
++	: "memory");							  \
++									  \
++	return ret;							  \
++}
++
++/*
++ * AArch64 implementation of arch_counter_get_cntvct() suitable for vdso
++ */
++static __always_inline notrace u64 arch_vdso_read_counter(void)
++{
++	/* Read the virtual counter. */
++	isb();
++	return read_sysreg(cntvct_el0);
++}
++
++/* Rename exported vdso functions */
++#define __vdso_clock_gettime __kernel_clock_gettime
++#define __vdso_gettimeofday __kernel_gettimeofday
++#define __vdso_clock_getres __kernel_clock_getres
++#define __vdso_time __kernel_time
++
++#endif /* __VDSO_COMPILER_H */
+diff --git a/arch/arm64/kernel/vdso/datapage.h b/arch/arm64/kernel/vdso/datapage.h
+new file mode 100644
+index 000000000..be86a6074
+--- /dev/null
++++ b/arch/arm64/kernel/vdso/datapage.h
+@@ -0,0 +1,59 @@
++/*
++ * Userspace implementations of __get_datapage
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#ifndef __VDSO_DATAPAGE_H
++#define __VDSO_DATAPAGE_H
++
++#include <linux/bitops.h>
++#include <linux/types.h>
++#include <asm/vdso_datapage.h>
++
++/*
++ * We use the hidden visibility to prevent the compiler from generating a GOT
++ * relocation. Not only is going through a GOT useless (the entry couldn't and
++ * mustn't be overridden by another library), it does not even work: the linker
++ * cannot generate an absolute address to the data page.
++ *
++ * With the hidden visibility, the compiler simply generates a PC-relative
++ * relocation (R_ARM_REL32), and this is what we need.
++ */
++extern const struct vdso_data _vdso_data __attribute__((visibility("hidden")));
++
++static inline const struct vdso_data *__get_datapage(void)
++{
++	const struct vdso_data *ret;
++	/*
++	 * This simply puts &_vdso_data into ret. The reason why we don't use
++	 * `ret = &_vdso_data` is that the compiler tends to optimise this in a
++	 * very suboptimal way: instead of keeping &_vdso_data in a register,
++	 * it goes through a relocation almost every time _vdso_data must be
++	 * accessed (even in subfunctions). This is both time and space
++	 * consuming: each relocation uses a word in the code section, and it
++	 * has to be loaded at runtime.
++	 *
++	 * This trick hides the assignment from the compiler. Since it cannot
++	 * track where the pointer comes from, it will only use one relocation
++	 * where __get_datapage() is called, and then keep the result in a
++	 * register.
++	 */
++	asm("" : "=r"(ret) : "0"(&_vdso_data));
++	return ret;
++}
++
++/* We can only guarantee 56 bits of precision. */
++#define ARCH_CLOCK_FIXED_MASK GENMASK_ULL(55, 0)
++
++#endif /* __VDSO_DATAPAGE_H */
+diff --git a/arch/arm64/kernel/vdso/gettimeofday.S b/arch/arm64/kernel/vdso/gettimeofday.S
+deleted file mode 100644
+index a28d5ec42..000000000
+--- a/arch/arm64/kernel/vdso/gettimeofday.S
++++ /dev/null
+@@ -1,327 +0,0 @@
+-/*
+- * Userspace implementations of gettimeofday() and friends.
+- *
+- * Copyright (C) 2012 ARM Limited
+- *
+- * This program is free software; you can redistribute it and/or modify
+- * it under the terms of the GNU General Public License version 2 as
+- * published by the Free Software Foundation.
+- *
+- * This program is distributed in the hope that it will be useful,
+- * but WITHOUT ANY WARRANTY; without even the implied warranty of
+- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- * GNU General Public License for more details.
+- *
+- * You should have received a copy of the GNU General Public License
+- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+- *
+- * Author: Will Deacon <will.deacon@arm.com>
+- */
+-
+-#include <linux/linkage.h>
+-#include <asm/asm-offsets.h>
+-#include <asm/unistd.h>
+-
+-#define NSEC_PER_SEC_LO16	0xca00
+-#define NSEC_PER_SEC_HI16	0x3b9a
+-
+-vdso_data	.req	x6
+-seqcnt		.req	w7
+-w_tmp		.req	w8
+-x_tmp		.req	x8
+-
+-/*
+- * Conventions for macro arguments:
+- * - An argument is write-only if its name starts with "res".
+- * - All other arguments are read-only, unless otherwise specified.
+- */
+-
+-	.macro	seqcnt_acquire
+-9999:	ldr	seqcnt, [vdso_data, #VDSO_TB_SEQ_COUNT]
+-	tbnz	seqcnt, #0, 9999b
+-	dmb	ishld
+-	.endm
+-
+-	.macro	seqcnt_check fail
+-	dmb	ishld
+-	ldr	w_tmp, [vdso_data, #VDSO_TB_SEQ_COUNT]
+-	cmp	w_tmp, seqcnt
+-	b.ne	\fail
+-	.endm
+-
+-	.macro	syscall_check fail
+-	ldr	w_tmp, [vdso_data, #VDSO_USE_SYSCALL]
+-	cbnz	w_tmp, \fail
+-	.endm
+-
+-	.macro get_nsec_per_sec res
+-	mov	\res, #NSEC_PER_SEC_LO16
+-	movk	\res, #NSEC_PER_SEC_HI16, lsl #16
+-	.endm
+-
+-	/*
+-	 * Returns the clock delta, in nanoseconds left-shifted by the clock
+-	 * shift.
+-	 */
+-	.macro	get_clock_shifted_nsec res, cycle_last, mult
+-	/* Read the virtual counter. */
+-	isb
+-	mrs	x_tmp, cntvct_el0
+-	/* Calculate cycle delta and convert to ns. */
+-	sub	\res, x_tmp, \cycle_last
+-	/* We can only guarantee 56 bits of precision. */
+-	movn	x_tmp, #0xff00, lsl #48
+-	and	\res, x_tmp, \res
+-	mul	\res, \res, \mult
+-	.endm
+-
+-	/*
+-	 * Returns in res_{sec,nsec} the REALTIME timespec, based on the
+-	 * "wall time" (xtime) and the clock_mono delta.
+-	 */
+-	.macro	get_ts_realtime res_sec, res_nsec, \
+-			clock_nsec, xtime_sec, xtime_nsec, nsec_to_sec
+-	add	\res_nsec, \clock_nsec, \xtime_nsec
+-	udiv	x_tmp, \res_nsec, \nsec_to_sec
+-	add	\res_sec, \xtime_sec, x_tmp
+-	msub	\res_nsec, x_tmp, \nsec_to_sec, \res_nsec
+-	.endm
+-
+-	/*
+-	 * Returns in res_{sec,nsec} the timespec based on the clock_raw delta,
+-	 * used for CLOCK_MONOTONIC_RAW.
+-	 */
+-	.macro	get_ts_clock_raw res_sec, res_nsec, clock_nsec, nsec_to_sec
+-	udiv	\res_sec, \clock_nsec, \nsec_to_sec
+-	msub	\res_nsec, \res_sec, \nsec_to_sec, \clock_nsec
+-	.endm
+-
+-	/* sec and nsec are modified in place. */
+-	.macro add_ts sec, nsec, ts_sec, ts_nsec, nsec_to_sec
+-	/* Add timespec. */
+-	add	\sec, \sec, \ts_sec
+-	add	\nsec, \nsec, \ts_nsec
+-
+-	/* Normalise the new timespec. */
+-	cmp	\nsec, \nsec_to_sec
+-	b.lt	9999f
+-	sub	\nsec, \nsec, \nsec_to_sec
+-	add	\sec, \sec, #1
+-9999:
+-	cmp	\nsec, #0
+-	b.ge	9998f
+-	add	\nsec, \nsec, \nsec_to_sec
+-	sub	\sec, \sec, #1
+-9998:
+-	.endm
+-
+-	.macro clock_gettime_return, shift=0
+-	.if \shift == 1
+-	lsr	x11, x11, x12
+-	.endif
+-	stp	x10, x11, [x1, #TSPEC_TV_SEC]
+-	mov	x0, xzr
+-	ret
+-	.endm
+-
+-	.macro jump_slot jumptable, index, label
+-	.if (. - \jumptable) != 4 * (\index)
+-	.error "Jump slot index mismatch"
+-	.endif
+-	b	\label
+-	.endm
+-
+-	.text
+-
+-/* int __kernel_gettimeofday(struct timeval *tv, struct timezone *tz); */
+-ENTRY(__kernel_gettimeofday)
+-	.cfi_startproc
+-	adr	vdso_data, _vdso_data
+-	/* If tv is NULL, skip to the timezone code. */
+-	cbz	x0, 2f
+-
+-	/* Compute the time of day. */
+-1:	seqcnt_acquire
+-	syscall_check fail=4f
+-	ldr	x10, [vdso_data, #VDSO_CS_CYCLE_LAST]
+-	/* w11 = cs_mono_mult, w12 = cs_shift */
+-	ldp	w11, w12, [vdso_data, #VDSO_CS_MONO_MULT]
+-	ldp	x13, x14, [vdso_data, #VDSO_XTIME_CLK_SEC]
+-	seqcnt_check fail=1b
+-
+-	get_nsec_per_sec res=x9
+-	lsl	x9, x9, x12
+-
+-	get_clock_shifted_nsec res=x15, cycle_last=x10, mult=x11
+-	get_ts_realtime res_sec=x10, res_nsec=x11, \
+-		clock_nsec=x15, xtime_sec=x13, xtime_nsec=x14, nsec_to_sec=x9
+-
+-	/* Convert ns to us. */
+-	mov	x13, #1000
+-	lsl	x13, x13, x12
+-	udiv	x11, x11, x13
+-	stp	x10, x11, [x0, #TVAL_TV_SEC]
+-2:
+-	/* If tz is NULL, return 0. */
+-	cbz	x1, 3f
+-	ldp	w4, w5, [vdso_data, #VDSO_TZ_MINWEST]
+-	stp	w4, w5, [x1, #TZ_MINWEST]
+-3:
+-	mov	x0, xzr
+-	ret
+-4:
+-	/* Syscall fallback. */
+-	mov	x8, #__NR_gettimeofday
+-	svc	#0
+-	ret
+-	.cfi_endproc
+-ENDPROC(__kernel_gettimeofday)
+-
+-#define JUMPSLOT_MAX CLOCK_MONOTONIC_COARSE
+-
+-/* int __kernel_clock_gettime(clockid_t clock_id, struct timespec *tp); */
+-ENTRY(__kernel_clock_gettime)
+-	.cfi_startproc
+-	cmp	w0, #JUMPSLOT_MAX
+-	b.hi	syscall
+-	adr	vdso_data, _vdso_data
+-	adr	x_tmp, jumptable
+-	add	x_tmp, x_tmp, w0, uxtw #2
+-	br	x_tmp
+-
+-	ALIGN
+-jumptable:
+-	jump_slot jumptable, CLOCK_REALTIME, realtime
+-	jump_slot jumptable, CLOCK_MONOTONIC, monotonic
+-	b	syscall
+-	b	syscall
+-	jump_slot jumptable, CLOCK_MONOTONIC_RAW, monotonic_raw
+-	jump_slot jumptable, CLOCK_REALTIME_COARSE, realtime_coarse
+-	jump_slot jumptable, CLOCK_MONOTONIC_COARSE, monotonic_coarse
+-
+-	.if (. - jumptable) != 4 * (JUMPSLOT_MAX + 1)
+-	.error	"Wrong jumptable size"
+-	.endif
+-
+-	ALIGN
+-realtime:
+-	seqcnt_acquire
+-	syscall_check fail=syscall
+-	ldr	x10, [vdso_data, #VDSO_CS_CYCLE_LAST]
+-	/* w11 = cs_mono_mult, w12 = cs_shift */
+-	ldp	w11, w12, [vdso_data, #VDSO_CS_MONO_MULT]
+-	ldp	x13, x14, [vdso_data, #VDSO_XTIME_CLK_SEC]
+-	seqcnt_check fail=realtime
+-
+-	/* All computations are done with left-shifted nsecs. */
+-	get_nsec_per_sec res=x9
+-	lsl	x9, x9, x12
+-
+-	get_clock_shifted_nsec res=x15, cycle_last=x10, mult=x11
+-	get_ts_realtime res_sec=x10, res_nsec=x11, \
+-		clock_nsec=x15, xtime_sec=x13, xtime_nsec=x14, nsec_to_sec=x9
+-	clock_gettime_return shift=1
+-
+-	ALIGN
+-monotonic:
+-	seqcnt_acquire
+-	syscall_check fail=syscall
+-	ldr	x10, [vdso_data, #VDSO_CS_CYCLE_LAST]
+-	/* w11 = cs_mono_mult, w12 = cs_shift */
+-	ldp	w11, w12, [vdso_data, #VDSO_CS_MONO_MULT]
+-	ldp	x13, x14, [vdso_data, #VDSO_XTIME_CLK_SEC]
+-	ldp	x3, x4, [vdso_data, #VDSO_WTM_CLK_SEC]
+-	seqcnt_check fail=monotonic
+-
+-	/* All computations are done with left-shifted nsecs. */
+-	lsl	x4, x4, x12
+-	get_nsec_per_sec res=x9
+-	lsl	x9, x9, x12
+-
+-	get_clock_shifted_nsec res=x15, cycle_last=x10, mult=x11
+-	get_ts_realtime res_sec=x10, res_nsec=x11, \
+-		clock_nsec=x15, xtime_sec=x13, xtime_nsec=x14, nsec_to_sec=x9
+-
+-	add_ts sec=x10, nsec=x11, ts_sec=x3, ts_nsec=x4, nsec_to_sec=x9
+-	clock_gettime_return shift=1
+-
+-	ALIGN
+-monotonic_raw:
+-	seqcnt_acquire
+-	syscall_check fail=syscall
+-	ldr	x10, [vdso_data, #VDSO_CS_CYCLE_LAST]
+-	/* w11 = cs_raw_mult, w12 = cs_shift */
+-	ldp	w12, w11, [vdso_data, #VDSO_CS_SHIFT]
+-	ldp	x13, x14, [vdso_data, #VDSO_RAW_TIME_SEC]
+-	seqcnt_check fail=monotonic_raw
+-
+-	/* All computations are done with left-shifted nsecs. */
+-	get_nsec_per_sec res=x9
+-	lsl	x9, x9, x12
+-
+-	get_clock_shifted_nsec res=x15, cycle_last=x10, mult=x11
+-	get_ts_clock_raw res_sec=x10, res_nsec=x11, \
+-		clock_nsec=x15, nsec_to_sec=x9
+-
+-	add_ts sec=x10, nsec=x11, ts_sec=x13, ts_nsec=x14, nsec_to_sec=x9
+-	clock_gettime_return shift=1
+-
+-	ALIGN
+-realtime_coarse:
+-	seqcnt_acquire
+-	ldp	x10, x11, [vdso_data, #VDSO_XTIME_CRS_SEC]
+-	seqcnt_check fail=realtime_coarse
+-	clock_gettime_return
+-
+-	ALIGN
+-monotonic_coarse:
+-	seqcnt_acquire
+-	ldp	x10, x11, [vdso_data, #VDSO_XTIME_CRS_SEC]
+-	ldp	x13, x14, [vdso_data, #VDSO_WTM_CLK_SEC]
+-	seqcnt_check fail=monotonic_coarse
+-
+-	/* Computations are done in (non-shifted) nsecs. */
+-	get_nsec_per_sec res=x9
+-	add_ts sec=x10, nsec=x11, ts_sec=x13, ts_nsec=x14, nsec_to_sec=x9
+-	clock_gettime_return
+-
+-	ALIGN
+-syscall: /* Syscall fallback. */
+-	mov	x8, #__NR_clock_gettime
+-	svc	#0
+-	ret
+-	.cfi_endproc
+-ENDPROC(__kernel_clock_gettime)
+-
+-/* int __kernel_clock_getres(clockid_t clock_id, struct timespec *res); */
+-ENTRY(__kernel_clock_getres)
+-	.cfi_startproc
+-	cmp	w0, #CLOCK_REALTIME
+-	ccmp	w0, #CLOCK_MONOTONIC, #0x4, ne
+-	ccmp	w0, #CLOCK_MONOTONIC_RAW, #0x4, ne
+-	b.ne	1f
+-
+-	adr	vdso_data, _vdso_data
+-	ldr	w2, [vdso_data, #CLOCK_REALTIME_RES]
+-	b	2f
+-1:
+-	cmp	w0, #CLOCK_REALTIME_COARSE
+-	ccmp	w0, #CLOCK_MONOTONIC_COARSE, #0x4, ne
+-	b.ne	4f
+-	ldr	x2, 5f
+-2:
+-	cbz	x1, 3f
+-	stp	xzr, x2, [x1]
+-
+-3:	/* res == NULL. */
+-	mov	w0, wzr
+-	ret
+-
+-4:	/* Syscall fallback. */
+-	mov	x8, #__NR_clock_getres
+-	svc	#0
+-	ret
+-5:
+-	.quad	CLOCK_COARSE_RES
+-	.cfi_endproc
+-ENDPROC(__kernel_clock_getres)
+diff --git a/arch/arm64/kernel/vdso/vdso.lds.S b/arch/arm64/kernel/vdso/vdso.lds.S
+index b3e6c4d5b..3dc1198b5 100644
+--- a/arch/arm64/kernel/vdso/vdso.lds.S
++++ b/arch/arm64/kernel/vdso/vdso.lds.S
+@@ -94,6 +94,7 @@ VERSION
+ 		__kernel_gettimeofday;
+ 		__kernel_clock_gettime;
+ 		__kernel_clock_getres;
++		__kernel_time;
+ 	local: *;
+ 	};
+ }
+diff --git a/arch/arm64/kernel/vdso/vgettimeofday.c b/arch/arm64/kernel/vdso/vgettimeofday.c
+new file mode 100644
+index 000000000..b73d40119
+--- /dev/null
++++ b/arch/arm64/kernel/vdso/vgettimeofday.c
+@@ -0,0 +1,3 @@
++#include "compiler.h"
++#include "datapage.h"
++#include "../../../../lib/vdso/vgettimeofday.c"
+diff --git a/arch/arm64/kernel/vdso32/.gitignore b/arch/arm64/kernel/vdso32/.gitignore
+new file mode 100644
+index 000000000..4fea950fa
+--- /dev/null
++++ b/arch/arm64/kernel/vdso32/.gitignore
+@@ -0,0 +1,2 @@
++vdso.lds
++vdso.so.raw
+diff --git a/arch/arm64/kernel/vdso32/Makefile b/arch/arm64/kernel/vdso32/Makefile
+new file mode 100644
+index 000000000..b64ffc33a
+--- /dev/null
++++ b/arch/arm64/kernel/vdso32/Makefile
+@@ -0,0 +1,171 @@
++#
++# Building a vDSO image for AArch32.
++#
++# Author: Kevin Brodsky <kevin.brodsky@arm.com>
++# A mix between the arm64 and arm vDSO Makefiles.
++
++ifeq ($(cc-name),clang)
++  CC_ARM32 := $(CC) --target=arm-linux-gnueabi
++else
++  CC_ARM32 := $(CROSS_COMPILE_COMPAT)$(cc-name)
++endif
++
++ifneq ($(LLVM),)
++LD_COMPAT ?= $(LD)
++else
++LD_COMPAT ?= $(CROSS_COMPILE_COMPAT)ld
++endif
++
++# Same as cc-*option, but using CC_ARM32 instead of CC
++cc32-option = $(call try-run,\
++        $(CC_ARM32) $(1) -c -x c /dev/null -o "$$TMP",$(1),$(2))
++cc32-disable-warning = $(call try-run,\
++	$(CC_ARM32) -W$(strip $(1)) -c -x c /dev/null -o "$$TMP",-Wno-$(strip $(1)))
++
++# We cannot use the global flags to compile the vDSO files, the main reason
++# being that the 32-bit compiler may be older than the main (64-bit) compiler
++# and therefore may not understand flags set using $(cc-option ...). Besides,
++# arch-specific options should be taken from the arm Makefile instead of the
++# arm64 one.
++# As a result we set our own flags here.
++
++# KBUILD_CPPFLAGS and NOSTDINC_FLAGS from top-level Makefile
++VDSO_CPPFLAGS := -D__KERNEL__ -nostdinc -isystem $(shell $(CC_ARM32) -print-file-name=include)
++VDSO_CPPFLAGS += $(LINUXINCLUDE)
++
++# Common C and assembly flags
++# From top-level Makefile
++VDSO_CAFLAGS := $(VDSO_CPPFLAGS)
++VDSO_CAFLAGS += $(call cc32-option,-fno-PIE)
++ifdef CONFIG_DEBUG_INFO
++VDSO_CAFLAGS += -g
++endif
++
++# From arm Makefile
++VDSO_CAFLAGS += $(call cc32-option,-fno-dwarf2-cfi-asm)
++VDSO_CAFLAGS += -mabi=aapcs-linux -mfloat-abi=soft
++ifeq ($(CONFIG_CPU_BIG_ENDIAN), y)
++VDSO_CAFLAGS += -mbig-endian
++else
++VDSO_CAFLAGS += -mlittle-endian
++endif
++
++# From arm vDSO Makefile
++VDSO_CAFLAGS += -fPIC -fno-builtin -fno-stack-protector
++VDSO_CAFLAGS += -DDISABLE_BRANCH_PROFILING
++
++# Try to compile for ARMv8. If the compiler is too old and doesn't support it,
++# fall back to v7. There is no easy way to check for what architecture the code
++# is being compiled, so define a macro specifying that (see arch/arm/Makefile).
++VDSO_CAFLAGS += $(call cc32-option,-march=armv8-a -D__LINUX_ARM_ARCH__=8,\
++                                   -march=armv7-a -D__LINUX_ARM_ARCH__=7)
++
++VDSO_CFLAGS := $(VDSO_CAFLAGS)
++# KBUILD_CFLAGS from top-level Makefile
++VDSO_CFLAGS += -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs \
++               -fno-strict-aliasing -fno-common \
++               -Werror-implicit-function-declaration \
++               -Wno-format-security \
++               -std=gnu89
++ifeq ($(cc-name),clang)
++VDSO_CFLAGS  += -O3
++else
++VDSO_CFLAGS  += -O2
++endif
++# Some useful compiler-dependent flags from top-level Makefile
++VDSO_CFLAGS += $(call cc32-option,-Wdeclaration-after-statement,)
++VDSO_CFLAGS += $(call cc32-option,-Wno-pointer-sign)
++VDSO_CFLAGS += -fno-strict-overflow
++VDSO_CFLAGS += $(call cc32-option,-Werror=strict-prototypes)
++VDSO_CFLAGS += -Werror=date-time
++VDSO_CFLAGS += $(call cc32-option,-Werror=incompatible-pointer-types)
++
++# The 32-bit compiler does not provide 128-bit integers, which are used in
++# some headers that are indirectly included from the vDSO code.
++# This hack makes the compiler happy and should trigger a warning/error if
++# variables of such type are referenced.
++VDSO_CFLAGS += -D__uint128_t='void*'
++# Silence some warnings coming from headers that operate on long's
++# (on GCC 4.8 or older, there is unfortunately no way to silence this warning)
++VDSO_CFLAGS += $(call cc32-disable-warning,shift-count-overflow)
++VDSO_CFLAGS += -Wno-int-to-pointer-cast
++
++VDSO_AFLAGS := $(VDSO_CAFLAGS)
++VDSO_AFLAGS += -D__ASSEMBLY__
++
++# From arm vDSO Makefile
++VDSO_LDFLAGS += -Bsymbolic --no-undefined -soname=linux-vdso.so.1
++VDSO_LDFLAGS += -z max-page-size=4096 -z common-page-size=4096
++VDSO_LDFLAGS += -nostdlib -shared --hash-style=sysv --build-id
++
++
++# Borrow vdsomunge.c from the arm vDSO
++# We have to use a relative path because scripts/Makefile.host prefixes
++# $(hostprogs-y) with $(obj)
++munge := ../../../arm/vdso/vdsomunge
++hostprogs-y := $(munge)
++
++c-obj-vdso := vgettimeofday.o
++asm-obj-vdso := sigreturn.o
++
++# Build rules
++targets := $(c-obj-vdso) $(asm-obj-vdso) vdso.so vdso.so.dbg vdso.so.raw
++c-obj-vdso := $(addprefix $(obj)/, $(c-obj-vdso))
++asm-obj-vdso := $(addprefix $(obj)/, $(asm-obj-vdso))
++obj-vdso := $(c-obj-vdso) $(asm-obj-vdso)
++
++obj-y += vdso.o
++extra-y += vdso.lds
++CPPFLAGS_vdso.lds += -P -C -U$(ARCH)
++
++# Force dependency (vdso.s includes vdso.so through incbin)
++$(obj)/vdso.o: $(obj)/vdso.so
++
++include/generated/vdso32-offsets.h: $(obj)/vdso.so.dbg FORCE
++	$(call if_changed,vdsosym)
++
++# Strip rule for vdso.so
++$(obj)/vdso.so: OBJCOPYFLAGS := -S
++$(obj)/vdso.so: $(obj)/vdso.so.dbg FORCE
++	$(call if_changed,objcopy)
++
++$(obj)/vdso.so.dbg: $(obj)/vdso.so.raw $(obj)/$(munge) FORCE
++	$(call if_changed,vdsomunge)
++
++# Link rule for the .so file, .lds has to be first
++$(obj)/vdso.so.raw: $(src)/vdso.lds $(obj-vdso) FORCE
++	$(call if_changed,vdsold)
++
++# Compilation rules for the vDSO sources
++$(filter-out vgettimeofday.o, $(c-obj-vdso)): %.o: %.c FORCE
++	$(call if_changed_dep,vdsocc)
++$(asm-obj-vdso): %.o: %.S FORCE
++	$(call if_changed_dep,vdsoas)
++
++# Actual build commands
++quiet_cmd_vdsold = VDSOL32   $@
++      cmd_vdsold = $(LD_COMPAT) $(VDSO_LDFLAGS) \
++                   -T $(filter %.lds,$^) $(filter %.o,$^) -o $@
++quiet_cmd_vdsocc = VDSOC32   $@
++      cmd_vdsocc = $(CC_ARM32) -Wp,-MD,$(depfile) $(VDSO_CFLAGS) -c -o $@ $<
++quiet_cmd_vdsoas = VDSOA32   $@
++      cmd_vdsoas = $(CC_ARM32) -Wp,-MD,$(depfile) $(VDSO_AFLAGS) -c -o $@ $<
++
++quiet_cmd_vdsomunge = MUNGE   $@
++      cmd_vdsomunge = $(obj)/$(munge) $< $@
++
++# Generate vDSO offsets using helper script (borrowed from the 64-bit vDSO)
++gen-vdsosym := $(srctree)/$(src)/../vdso/gen_vdso_offsets.sh
++quiet_cmd_vdsosym = VDSOSYM $@
++# The AArch64 nm should be able to read an AArch32 binary
++      cmd_vdsosym = $(NM) $< | $(gen-vdsosym) | LC_ALL=C sort > $@
++
++# Install commands for the unstripped file
++quiet_cmd_vdso_install = INSTALL32 $@
++      cmd_vdso_install = cp $(obj)/$@.dbg $(MODLIB)/vdso/vdso32.so
++
++vdso.so: $(obj)/vdso.so.dbg
++	@mkdir -p $(MODLIB)/vdso
++	$(call cmd,vdso_install)
++
++vdso_install: vdso.so
+diff --git a/arch/arm64/kernel/vdso32/compiler.h b/arch/arm64/kernel/vdso32/compiler.h
+new file mode 100644
+index 000000000..8ee2c5bc9
+--- /dev/null
++++ b/arch/arm64/kernel/vdso32/compiler.h
+@@ -0,0 +1,123 @@
++/*
++ * Userspace implementations of fallback calls
++ *
++ * Copyright (C) 2017 Cavium, Inc.
++ * Copyright (C) 2012 ARM Limited
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ * Author: Will Deacon <will.deacon@arm.com>
++ * Rewriten into C by: Andrew Pinski <apinski@cavium.com>
++ */
++
++#ifndef __VDSO_COMPILER_H
++#define __VDSO_COMPILER_H
++
++#include <generated/autoconf.h>
++#undef CONFIG_64BIT
++#include <asm/barrier.h>	/* for isb() & dmb()	*/
++#include <asm/param.h>		/* for HZ		*/
++#include <asm/unistd32.h>
++#include <linux/compiler.h>
++#include <uapi/linux/types.h>
++
++#ifdef CONFIG_ARM_ARCH_TIMER
++#define ARCH_PROVIDES_TIMER
++#endif
++
++/* can not include linux/time.h because of too much architectural cruft */
++#ifndef NSEC_PER_SEC
++#define NSEC_PER_SEC    1000000000L
++#endif
++
++/* can not include linux/jiffies.h because of too much architectural cruft */
++#ifndef TICK_NSEC
++#define TICK_NSEC ((NSEC_PER_SEC+HZ/2)/HZ)
++#endif
++
++/* can not include linux/hrtimer.h because of too much architectural cruft */
++#ifndef LOW_RES_NSEC
++#define LOW_RES_NSEC        TICK_NSEC
++#ifdef ARCH_PROVIDES_TIMER
++#ifdef CONFIG_HIGH_RES_TIMERS
++# define HIGH_RES_NSEC        1
++# define MONOTONIC_RES_NSEC    HIGH_RES_NSEC
++#else
++# define MONOTONIC_RES_NSEC    LOW_RES_NSEC
++#endif
++#endif
++#endif
++
++#define DEFINE_FALLBACK(name, type_arg1, name_arg1, type_arg2, name_arg2) \
++static notrace long name##_fallback(type_arg1 _##name_arg1,		  \
++				    type_arg2 _##name_arg2)		  \
++{									  \
++	register type_arg1 name_arg1 asm("r0") = _##name_arg1;		  \
++	register type_arg2 name_arg2 asm("r1") = _##name_arg2;		  \
++	register long ret asm ("r0");					  \
++	register long nr asm("r7") = __NR_##name;			  \
++									  \
++	asm volatile(							  \
++	"	swi #0\n"						  \
++	: "=r" (ret)							  \
++	: "r" (name_arg1), "r" (name_arg2), "r" (nr)			  \
++	: "memory");							  \
++									  \
++	return ret;							  \
++}
++
++/*
++ * AArch32 implementation of arch_counter_get_cntvct() suitable for vdso
++ */
++static __always_inline notrace u64 arch_vdso_read_counter(void)
++{
++	u64 res;
++
++	/* Read the virtual counter. */
++	isb();
++	asm volatile("mrrc p15, 1, %Q0, %R0, c14" : "=r" (res));
++
++	return res;
++}
++
++/*
++ * Can not include asm/processor.h to pick this up because of all the
++ * architectural components also included, so we open code a copy.
++ */
++static inline void cpu_relax(void)
++{
++	asm volatile("yield" ::: "memory");
++}
++
++#undef smp_rmb
++#if __LINUX_ARM_ARCH__ >= 8
++#define	smp_rmb()	dmb(ishld) /* ok on ARMv8 */
++#else
++#define	smp_rmb()	dmb(ish) /* ishld does not exist on ARMv7 */
++#endif
++
++/* Avoid unresolved references emitted by GCC */
++
++void __aeabi_unwind_cpp_pr0(void)
++{
++}
++
++void __aeabi_unwind_cpp_pr1(void)
++{
++}
++
++void __aeabi_unwind_cpp_pr2(void)
++{
++}
++
++#endif /* __VDSO_COMPILER_H */
+diff --git a/arch/arm64/kernel/vdso32/datapage.h b/arch/arm64/kernel/vdso32/datapage.h
+new file mode 100644
+index 000000000..fe3e216d9
+--- /dev/null
++++ b/arch/arm64/kernel/vdso32/datapage.h
+@@ -0,0 +1 @@
++#include "../vdso/datapage.h"
+diff --git a/arch/arm64/kernel/vdso32/sigreturn.S b/arch/arm64/kernel/vdso32/sigreturn.S
+new file mode 100644
+index 000000000..14e5f9ca3
+--- /dev/null
++++ b/arch/arm64/kernel/vdso32/sigreturn.S
+@@ -0,0 +1,76 @@
++/*
++ * Sigreturn trampolines for returning from a signal when the SA_RESTORER
++ * flag is not set.
++ *
++ * Copyright (C) 2016 ARM Limited
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ * Based on glibc's arm sa_restorer. While this is not strictly necessary, we
++ * provide both A32 and T32 versions, in accordance with the arm sigreturn
++ * code.
++ */
++
++#include <linux/linkage.h>
++#include <asm/asm-offsets.h>
++#include <asm/unistd32.h>
++
++.macro sigreturn_trampoline name, syscall, regs_offset
++	/*
++	 * We provide directives for enabling stack unwinding through the
++	 * trampoline. On arm, CFI directives are only used for debugging (and
++	 * the vDSO is stripped of debug information), so only the arm-specific
++	 * unwinding directives are useful here.
++	 */
++	.fnstart
++	.save {r0-r15}
++	.pad #\regs_offset
++	/*
++	 * It is necessary to start the unwind tables at least one instruction
++	 * before the trampoline, as the unwinder will assume that the signal
++	 * handler has been called from the trampoline, that is just before
++	 * where the signal handler returns (mov r7, ...).
++	 */
++	nop
++ENTRY(\name)
++	mov	r7, #\syscall
++	svc	#0
++	.fnend
++	/*
++	 * We would like to use ENDPROC, but the macro uses @ which is a
++	 * comment symbol for arm assemblers, so directly use .type with %
++	 * instead.
++	 */
++	.type \name, %function
++END(\name)
++.endm
++
++	.text
++
++	.arm
++	sigreturn_trampoline __kernel_sigreturn_arm, \
++			     __NR_sigreturn, \
++			     COMPAT_SIGFRAME_REGS_OFFSET
++
++	sigreturn_trampoline __kernel_rt_sigreturn_arm, \
++			     __NR_rt_sigreturn, \
++			     COMPAT_RT_SIGFRAME_REGS_OFFSET
++
++	.thumb
++	sigreturn_trampoline __kernel_sigreturn_thumb, \
++			     __NR_sigreturn, \
++			     COMPAT_SIGFRAME_REGS_OFFSET
++
++	sigreturn_trampoline __kernel_rt_sigreturn_thumb, \
++			     __NR_rt_sigreturn, \
++			     COMPAT_RT_SIGFRAME_REGS_OFFSET
+diff --git a/arch/arm64/kernel/vdso32/vdso.S b/arch/arm64/kernel/vdso32/vdso.S
+new file mode 100644
+index 000000000..fe19ff70e
+--- /dev/null
++++ b/arch/arm64/kernel/vdso32/vdso.S
+@@ -0,0 +1,32 @@
++/*
++ * Copyright (C) 2012 ARM Limited
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ * Author: Will Deacon <will.deacon@arm.com>
++ */
++
++#include <linux/init.h>
++#include <linux/linkage.h>
++#include <linux/const.h>
++#include <asm/page.h>
++
++	.globl vdso32_start, vdso32_end
++	.section .rodata
++	.balign PAGE_SIZE
++vdso32_start:
++	.incbin "arch/arm64/kernel/vdso32/vdso.so"
++	.balign PAGE_SIZE
++vdso32_end:
++
++	.previous
+diff --git a/arch/arm64/kernel/vdso32/vdso.lds.S b/arch/arm64/kernel/vdso32/vdso.lds.S
+new file mode 100644
+index 000000000..f95cb1c43
+--- /dev/null
++++ b/arch/arm64/kernel/vdso32/vdso.lds.S
+@@ -0,0 +1,95 @@
++/*
++ * Adapted from arm64 version.
++ *
++ * GNU linker script for the VDSO library.
++ *
++ * Copyright (C) 2012 ARM Limited
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ * Author: Will Deacon <will.deacon@arm.com>
++ * Heavily based on the vDSO linker scripts for other archs.
++ */
++
++#include <linux/const.h>
++#include <asm/page.h>
++#include <asm/vdso.h>
++
++OUTPUT_FORMAT("elf32-littlearm", "elf32-bigarm", "elf32-littlearm")
++OUTPUT_ARCH(arm)
++
++SECTIONS
++{
++	PROVIDE_HIDDEN(_vdso_data = . - PAGE_SIZE);
++	. = VDSO_LBASE + SIZEOF_HEADERS;
++
++	.hash		: { *(.hash) }			:text
++	.gnu.hash	: { *(.gnu.hash) }
++	.dynsym		: { *(.dynsym) }
++	.dynstr		: { *(.dynstr) }
++	.gnu.version	: { *(.gnu.version) }
++	.gnu.version_d	: { *(.gnu.version_d) }
++	.gnu.version_r	: { *(.gnu.version_r) }
++
++	.note		: { *(.note.*) }		:text	:note
++
++	.dynamic	: { *(.dynamic) }		:text	:dynamic
++
++	.rodata		: { *(.rodata*) }		:text
++
++	.text		: { *(.text*) }			:text	=0xe7f001f2
++
++	.got		: { *(.got) }
++	.rel.plt	: { *(.rel.plt) }
++
++	/DISCARD/	: {
++		*(.note.GNU-stack)
++		*(.data .data.* .gnu.linkonce.d.* .sdata*)
++		*(.bss .sbss .dynbss .dynsbss)
++	}
++}
++
++/*
++ * We must supply the ELF program headers explicitly to get just one
++ * PT_LOAD segment, and set the flags explicitly to make segments read-only.
++ */
++PHDRS
++{
++	text		PT_LOAD		FLAGS(5) FILEHDR PHDRS; /* PF_R|PF_X */
++	dynamic		PT_DYNAMIC	FLAGS(4);		/* PF_R */
++	note		PT_NOTE		FLAGS(4);		/* PF_R */
++}
++
++VERSION
++{
++	LINUX_2.6 {
++	global:
++		__vdso_clock_gettime;
++		__vdso_gettimeofday;
++		__vdso_clock_getres;
++		__vdso_time;
++		__kernel_sigreturn_arm;
++		__kernel_sigreturn_thumb;
++		__kernel_rt_sigreturn_arm;
++		__kernel_rt_sigreturn_thumb;
++	local: *;
++	};
++}
++
++/*
++ * Make the sigreturn code visible to the kernel.
++ */
++VDSO_compat_sigreturn_arm	= __kernel_sigreturn_arm;
++VDSO_compat_sigreturn_thumb	= __kernel_sigreturn_thumb;
++VDSO_compat_rt_sigreturn_arm	= __kernel_rt_sigreturn_arm;
++VDSO_compat_rt_sigreturn_thumb	= __kernel_rt_sigreturn_thumb;
+diff --git a/arch/arm64/kernel/vdso32/vgettimeofday.c b/arch/arm64/kernel/vdso32/vgettimeofday.c
+new file mode 100644
+index 000000000..b73d40119
+--- /dev/null
++++ b/arch/arm64/kernel/vdso32/vgettimeofday.c
+@@ -0,0 +1,3 @@
++#include "compiler.h"
++#include "datapage.h"
++#include "../../../../lib/vdso/vgettimeofday.c"
+diff --git a/lib/vdso/compiler.h b/lib/vdso/compiler.h
+new file mode 100644
+index 000000000..0e618b73e
+--- /dev/null
++++ b/lib/vdso/compiler.h
+@@ -0,0 +1,24 @@
++/*
++ * Userspace implementations of fallback calls
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#ifndef __VDSO_COMPILER_H
++#define __VDSO_COMPILER_H
++
++#error	"vdso: Provide architectural overrides such as ARCH_PROVIDES_TIMER,"
++#error	"      DEFINE_FALLBACK and __arch_counter_get or any overrides. eg:"
++#error	"      vdso entry points or compilation time helpers."
++
++#endif /* __VDSO_COMPILER_H */
+diff --git a/lib/vdso/datapage.h b/lib/vdso/datapage.h
+new file mode 100644
+index 000000000..df4427e42
+--- /dev/null
++++ b/lib/vdso/datapage.h
+@@ -0,0 +1,24 @@
++/*
++ * Userspace implementations of __get_datapage
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#ifndef __VDSO_DATAPAGE_H
++#define __VDSO_DATAPAGE_H
++
++#error	"vdso: Provide a user space architecture specific definition or"
++#error	"prototype for struct vdso_data *__get_datapage(void).  Also define"
++#error	"ARCH_CLOCK_FIXED_MASK if not provided by cs_mask."
++
++#endif /* __VDSO_DATAPAGE_H */
+diff --git a/lib/vdso/vgettimeofday.c b/lib/vdso/vgettimeofday.c
+new file mode 100644
+index 000000000..6feeb8273
+--- /dev/null
++++ b/lib/vdso/vgettimeofday.c
+@@ -0,0 +1,439 @@
++/*
++ * Userspace implementations of gettimeofday() and friends.
++ *
++ * Copyright (C) 2017 Cavium, Inc.
++ * Copyright (C) 2015 Mentor Graphics Corporation
++ * Copyright (C) 2012 ARM Limited
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ *
++ * Author: Will Deacon <will.deacon@arm.com>
++ * Rewriten from arch64 version into C by: Andrew Pinski <apinski@cavium.com>
++ * Reworked and rebased over arm version by: Mark Salyzyn <salyzyn@android.com>
++ */
++
++#include <asm/barrier.h>
++#include <linux/compiler.h>	/* for notrace				*/
++#include <linux/math64.h>	/* for __iter_div_u64_rem()		*/
++#include <uapi/linux/time.h>	/* for struct timespec			*/
++
++#include "compiler.h"
++#include "datapage.h"
++
++#ifdef ARCH_PROVIDES_TIMER
++DEFINE_FALLBACK(gettimeofday, struct timeval *, tv, struct timezone *, tz)
++#endif
++DEFINE_FALLBACK(clock_gettime, clockid_t, clock, struct timespec *, ts)
++DEFINE_FALLBACK(clock_getres, clockid_t, clock, struct timespec *, ts)
++
++#ifdef USE_SYSCALL
++#if defined(__LP64__)
++# define USE_SYSCALL_MASK (USE_SYSCALL | USE_SYSCALL_64)
++#else
++# define USE_SYSCALL_MASK (USE_SYSCALL | USE_SYSCALL_32)
++#endif
++#else
++# define USE_SYSCALL_MASK ((uint32_t)-1)
++#endif
++
++static notrace u32 vdso_read_begin(const struct vdso_data *vd)
++{
++	u32 seq;
++
++	do {
++		seq = READ_ONCE(vd->tb_seq_count);
++
++		if ((seq & 1) == 0)
++			break;
++
++		cpu_relax();
++	} while (true);
++
++	smp_rmb(); /* Pairs with second smp_wmb in update_vsyscall */
++	return seq;
++}
++
++static notrace int vdso_read_retry(const struct vdso_data *vd, u32 start)
++{
++	u32 seq;
++
++	smp_rmb(); /* Pairs with first smp_wmb in update_vsyscall */
++	seq = READ_ONCE(vd->tb_seq_count);
++	return seq != start;
++}
++
++static notrace int do_realtime_coarse(const struct vdso_data *vd,
++				      struct timespec *ts)
++{
++	u32 seq;
++
++	do {
++		seq = vdso_read_begin(vd);
++
++		ts->tv_sec = vd->xtime_coarse_sec;
++		ts->tv_nsec = vd->xtime_coarse_nsec;
++
++	} while (vdso_read_retry(vd, seq));
++
++	return 0;
++}
++
++static notrace int do_monotonic_coarse(const struct vdso_data *vd,
++				       struct timespec *ts)
++{
++	struct timespec tomono;
++	u32 seq;
++	u64 nsec;
++
++	do {
++		seq = vdso_read_begin(vd);
++
++		ts->tv_sec = vd->xtime_coarse_sec;
++		ts->tv_nsec = vd->xtime_coarse_nsec;
++
++		tomono.tv_sec = vd->wtm_clock_sec;
++		tomono.tv_nsec = vd->wtm_clock_nsec;
++
++	} while (vdso_read_retry(vd, seq));
++
++	ts->tv_sec += tomono.tv_sec;
++	/* open coding timespec_add_ns */
++	ts->tv_sec += __iter_div_u64_rem(ts->tv_nsec + tomono.tv_nsec,
++					 NSEC_PER_SEC, &nsec);
++	ts->tv_nsec = nsec;
++
++	return 0;
++}
++
++#ifdef ARCH_PROVIDES_TIMER
++
++/*
++ * Returns the clock delta, in nanoseconds left-shifted by the clock
++ * shift.
++ */
++static notrace u64 get_clock_shifted_nsec(const u64 cycle_last,
++					  const u32 mult,
++					  const u64 mask)
++{
++	u64 res;
++
++	/* Read the virtual counter. */
++	res = arch_vdso_read_counter();
++
++	res = res - cycle_last;
++
++	res &= mask;
++	return res * mult;
++}
++
++static notrace int do_realtime(const struct vdso_data *vd, struct timespec *ts)
++{
++	u32 seq, mult, shift;
++	u64 nsec, cycle_last;
++#ifdef ARCH_CLOCK_FIXED_MASK
++	static const u64 mask = ARCH_CLOCK_FIXED_MASK;
++#else
++	u64 mask;
++#endif
++	vdso_xtime_clock_sec_t sec;
++
++	do {
++		seq = vdso_read_begin(vd);
++
++		if (vd->use_syscall & USE_SYSCALL_MASK)
++			return -1;
++
++		cycle_last = vd->cs_cycle_last;
++
++		mult = vd->cs_mono_mult;
++		shift = vd->cs_shift;
++#ifndef ARCH_CLOCK_FIXED_MASK
++		mask = vd->cs_mask;
++#endif
++
++		sec = vd->xtime_clock_sec;
++		nsec = vd->xtime_clock_snsec;
++
++	} while (unlikely(vdso_read_retry(vd, seq)));
++
++	nsec += get_clock_shifted_nsec(cycle_last, mult, mask);
++	nsec >>= shift;
++	/* open coding timespec_add_ns to save a ts->tv_nsec = 0 */
++	ts->tv_sec = sec + __iter_div_u64_rem(nsec, NSEC_PER_SEC, &nsec);
++	ts->tv_nsec = nsec;
++
++	return 0;
++}
++
++static notrace int do_monotonic(const struct vdso_data *vd, struct timespec *ts)
++{
++	u32 seq, mult, shift;
++	u64 nsec, cycle_last;
++#ifdef ARCH_CLOCK_FIXED_MASK
++	static const u64 mask = ARCH_CLOCK_FIXED_MASK;
++#else
++	u64 mask;
++#endif
++	vdso_wtm_clock_nsec_t wtm_nsec;
++	__kernel_time_t sec;
++
++	do {
++		seq = vdso_read_begin(vd);
++
++		if (vd->use_syscall & USE_SYSCALL_MASK)
++			return -1;
++
++		cycle_last = vd->cs_cycle_last;
++
++		mult = vd->cs_mono_mult;
++		shift = vd->cs_shift;
++#ifndef ARCH_CLOCK_FIXED_MASK
++		mask = vd->cs_mask;
++#endif
++
++		sec = vd->xtime_clock_sec;
++		nsec = vd->xtime_clock_snsec;
++
++		sec += vd->wtm_clock_sec;
++		wtm_nsec = vd->wtm_clock_nsec;
++
++	} while (unlikely(vdso_read_retry(vd, seq)));
++
++	nsec += get_clock_shifted_nsec(cycle_last, mult, mask);
++	nsec >>= shift;
++	nsec += wtm_nsec;
++	/* open coding timespec_add_ns to save a ts->tv_nsec = 0 */
++	ts->tv_sec = sec + __iter_div_u64_rem(nsec, NSEC_PER_SEC, &nsec);
++	ts->tv_nsec = nsec;
++
++	return 0;
++}
++
++static notrace int do_monotonic_raw(const struct vdso_data *vd,
++				    struct timespec *ts)
++{
++	u32 seq, mult, shift;
++	u64 nsec, cycle_last;
++#ifdef ARCH_CLOCK_FIXED_MASK
++	static const u64 mask = ARCH_CLOCK_FIXED_MASK;
++#else
++	u64 mask;
++#endif
++	vdso_raw_time_sec_t sec;
++
++	do {
++		seq = vdso_read_begin(vd);
++
++		if (vd->use_syscall & USE_SYSCALL_MASK)
++			return -1;
++
++		cycle_last = vd->cs_cycle_last;
++
++		mult = vd->cs_raw_mult;
++		shift = vd->cs_shift;
++#ifndef ARCH_CLOCK_FIXED_MASK
++		mask = vd->cs_mask;
++#endif
++
++		sec = vd->raw_time_sec;
++		nsec = vd->raw_time_nsec;
++
++	} while (unlikely(vdso_read_retry(vd, seq)));
++
++	nsec += get_clock_shifted_nsec(cycle_last, mult, mask);
++	nsec >>= shift;
++	/* open coding timespec_add_ns to save a ts->tv_nsec = 0 */
++	ts->tv_sec = sec + __iter_div_u64_rem(nsec, NSEC_PER_SEC, &nsec);
++	ts->tv_nsec = nsec;
++
++	return 0;
++}
++
++static notrace int do_boottime(const struct vdso_data *vd, struct timespec *ts)
++{
++	u32 seq, mult, shift;
++	u64 nsec, cycle_last;
++	vdso_wtm_clock_nsec_t wtm_nsec;
++#ifdef ARCH_CLOCK_FIXED_MASK
++	static const u64 mask = ARCH_CLOCK_FIXED_MASK;
++#else
++	u64 mask;
++#endif
++	__kernel_time_t sec;
++
++	do {
++		seq = vdso_read_begin(vd);
++
++		if (vd->use_syscall & USE_SYSCALL_MASK)
++			return -1;
++
++		cycle_last = vd->cs_cycle_last;
++
++		mult = vd->cs_mono_mult;
++		shift = vd->cs_shift;
++#ifndef ARCH_CLOCK_FIXED_MASK
++		mask = vd->cs_mask;
++#endif
++
++		sec = vd->xtime_clock_sec;
++		nsec = vd->xtime_clock_snsec;
++
++		sec += vd->wtm_clock_sec + vd->btm_sec;
++		wtm_nsec = vd->wtm_clock_nsec + vd->btm_nsec;
++
++	} while (unlikely(vdso_read_retry(vd, seq)));
++
++	nsec += get_clock_shifted_nsec(cycle_last, mult, mask);
++	nsec >>= shift;
++	nsec += wtm_nsec;
++
++	/* open coding timespec_add_ns to save a ts->tv_nsec = 0 */
++	ts->tv_sec = sec + __iter_div_u64_rem(nsec, NSEC_PER_SEC, &nsec);
++	ts->tv_nsec = nsec;
++
++	return 0;
++}
++
++#endif /* ARCH_PROVIDES_TIMER */
++
++notrace int __vdso_clock_gettime(clockid_t clock, struct timespec *ts)
++{
++	const struct vdso_data *vd = __get_datapage();
++
++#ifdef USE_SYSCALL
++	if (vd->use_syscall & USE_SYSCALL_MASK) {
++		goto fallback;
++	}
++#endif
++
++	switch (clock) {
++	case CLOCK_REALTIME_COARSE:
++		do_realtime_coarse(vd, ts);
++		break;
++	case CLOCK_MONOTONIC_COARSE:
++		do_monotonic_coarse(vd, ts);
++		break;
++#ifdef ARCH_PROVIDES_TIMER
++	case CLOCK_REALTIME:
++		if (do_realtime(vd, ts))
++			goto fallback;
++		break;
++	case CLOCK_MONOTONIC:
++		if (do_monotonic(vd, ts))
++			goto fallback;
++		break;
++	case CLOCK_MONOTONIC_RAW:
++		if (do_monotonic_raw(vd, ts))
++			goto fallback;
++		break;
++	case CLOCK_BOOTTIME:
++		if (do_boottime(vd, ts))
++			goto fallback;
++		break;
++#endif
++	default:
++		goto fallback;
++	}
++
++	return 0;
++fallback:
++	return clock_gettime_fallback(clock, ts);
++}
++
++#ifdef ARCH_PROVIDES_TIMER
++notrace int __vdso_gettimeofday(struct timeval *tv, struct timezone *tz)
++{
++	const struct vdso_data *vd = __get_datapage();
++
++	if (likely(tv != NULL)) {
++		struct timespec ts;
++
++		if (do_realtime(vd, &ts))
++			return gettimeofday_fallback(tv, tz);
++
++		tv->tv_sec = ts.tv_sec;
++		tv->tv_usec = ts.tv_nsec / 1000;
++	}
++
++	if (unlikely(tz != NULL)) {
++		tz->tz_minuteswest = vd->tz_minuteswest;
++		tz->tz_dsttime = vd->tz_dsttime;
++	}
++
++	return 0;
++}
++#endif
++
++int __vdso_clock_getres(clockid_t clock, struct timespec *res)
++{
++	long nsec;
++
++#ifdef USE_SYSCALL
++	const struct vdso_data *vd = __get_datapage();
++
++	if (vd->use_syscall & USE_SYSCALL_MASK) {
++		return clock_getres_fallback(clock, res);
++	}
++#endif
++
++	switch (clock) {
++	case CLOCK_REALTIME_COARSE:
++	case CLOCK_MONOTONIC_COARSE:
++		nsec = LOW_RES_NSEC;
++		break;
++#ifdef ARCH_PROVIDES_TIMER
++	case CLOCK_REALTIME:
++	case CLOCK_MONOTONIC:
++	case CLOCK_MONOTONIC_RAW:
++	case CLOCK_BOOTTIME:
++		nsec = MONOTONIC_RES_NSEC;
++		break;
++#endif
++	default:
++		return clock_getres_fallback(clock, res);
++	}
++
++	if (likely(res != NULL)) {
++		res->tv_sec = 0;
++		res->tv_nsec = nsec;
++	}
++
++	return 0;
++}
++
++notrace time_t __vdso_time(time_t *t)
++{
++	const struct vdso_data *vd = __get_datapage();
++
++#ifdef USE_SYSCALL
++	time_t result;
++
++	if (vd->use_syscall & USE_SYSCALL_MASK) {
++		/* Facsimile of syscall implementation (faster by a few ns) */
++		struct timeval tv;
++		int ret = gettimeofday_fallback(&tv, NULL);
++
++		if (ret < 0)
++			return ret;
++		result = tv.tv_sec;
++	} else {
++		result = READ_ONCE(vd->xtime_coarse_sec);
++	}
++#else
++	time_t result = READ_ONCE(vd->xtime_coarse_sec);
++#endif
++
++	if (t)
++		*t = result;
++	return result;
++}

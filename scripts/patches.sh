@@ -99,6 +99,19 @@ if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
     apply_patches "scripts/goodies/patches/memlat/common.patch"
 fi
 
+# 32-bit vDSO (arm64 compat vDSO, C vgettimeofday shared with the 64-bit vDSO,
+# kuser helpers split out): without it every clock_gettime()/gettimeofday()
+# from a 32-bit process is a syscall. PixelOS already ships it; built with
+# clang --target=arm-linux-gnueabi, so no 32-bit GCC is needed.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying 32-bit vDSO patch..."
+        apply_patches "scripts/goodies/patches/vdso/common.patch" ;;
+    crdroid)
+        echo "-- Applying 32-bit vDSO patch..."
+        apply_patches "scripts/goodies/patches/vdso/crdroid.patch" ;;
+esac
+
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
@@ -291,6 +304,9 @@ echo "CONFIG_CHECKPOINT_RESTORE=y" >> $MAIN_DEFCONFIG
 
 # ARMv8.1 LSE atomics (A76 + A55 both have them; LL/SC fallback patched out at boot)
 echo "CONFIG_ARM64_LSE_ATOMICS=y" >> $MAIN_DEFCONFIG
+
+# 32-bit vDSO (patched in above for LOS/DerpFest/crDroid, already in PixelOS)
+echo "CONFIG_COMPAT_VDSO=y" >> $MAIN_DEFCONFIG
 
 # CPU tuning
 echo "-- Applying CPU tuning..."
