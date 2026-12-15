@@ -1303,15 +1303,6 @@ index 71154c6c6efde8f313e7cc85be5b3dcfce81f1cc..c9ee670a697f7dcd69d42d1345defb2a
  	},
  	{
  		.procname       = "want_old_faultaround_pte",
-@@ -2860,7 +2862,7 @@ static int proc_taint(struct ctl_table *table, int write,
- 			       void *buffer, size_t *lenp, loff_t *ppos)
- {
- 	struct ctl_table t;
--	unsigned long tmptaint = get_taint();
-+	unsigned long tmptaint = 0;
- 	int err;
- 
- 	if (write && !capable(CAP_SYS_ADMIN))
 diff --git a/mm/Kconfig b/mm/Kconfig
 index 973a8eae9e21d6f226f90b3c9fd0c8c9ad62d2cd..44fcffc7d056e35e983f7935cbcfa598aa6fba62 100644
 --- a/mm/Kconfig
