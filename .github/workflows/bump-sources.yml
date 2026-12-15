@@ -1,0 +1,49 @@
+name: Bump pinned sources
+
+# Moves scripts/sources.lock to the newest upstream commits and opens a pull
+# request, so every input change of the weekly build is reviewed and visible.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 1 * * 0'   # two hours before the weekly build
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: bump-sources
+  cancel-in-progress: true
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve newest sources
+        id: bump
+        run: |
+          scripts/bump-sources.sh | tee /tmp/bump.txt
+          if git diff --quiet -- scripts/sources.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open pull request
+        if: steps.bump.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="bump/sources"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git commit -am "sources: bump pinned inputs" -m "$(cat /tmp/bump.txt)"
+          git push -f origin "$BRANCH"
+          if ! gh pr view "$BRANCH" > /dev/null 2>&1; then
+            gh pr create --head "$BRANCH" --title "sources: bump pinned inputs" \
+              --body "$(printf 'Automated bump of scripts/sources.lock:\n\n\x60\x60\x60\n%s\n\x60\x60\x60\n\nRun the Testing Kernel Build on this branch before merging.' "$(cat /tmp/bump.txt)")"
+          fi

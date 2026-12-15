@@ -1,10 +1,19 @@
 #!/bin/bash
 
 # Defaults exports
-export BBG_SETUP_URI="https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh"
+BBG_REPO_URL="https://github.com/vc-teahouse/Baseband-guard"
+export BBG_SETUP_URI="$(raw_url vc-teahouse/Baseband-guard "$BBG_REF" setup.sh)"
 
 echo "-- Setting up Baseband Guard..."
-curl -LSs --fail --retry 3 "$BBG_SETUP_URI" | bash &> /dev/null || { echo "Fatal: BBG setup failed!"; exit 1; }
+# setup.sh clones with "git clone --branch <ref>", which takes no commit SHA;
+# clone at the pinned commit first, so it only checks the ref out.
+if [ ! -d Baseband-guard/.git ]; then
+    git clone -q "$BBG_REPO_URL" Baseband-guard || die "could not clone Baseband-guard"
+fi
+git -C Baseband-guard checkout -q "$BBG_REF" || die "Baseband-guard has no BBG_REF=$BBG_REF"
+# setup.sh needs gawk (mawk lacks match(s, re, arr)).
+command -v gawk > /dev/null || die "gawk is required by the Baseband-guard setup script"
+run_remote bbg-setup "$BBG_SETUP_URI" "$BBG_REF"
 echo "CONFIG_BBG=y" >> "$MAIN_DEFCONFIG"
 
 # Check and configure LSM Hooks

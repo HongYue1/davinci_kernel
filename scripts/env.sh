@@ -30,7 +30,7 @@ else
 fi
 export FEATURE_DEFCONFIG=""
 
-# Clang settings (Neutron Toolchains, latest tag, cached by tag)
+# Clang settings (Neutron Toolchains, tag pinned in sources.lock, cached by tag)
 echo "-- Exporting toolchain settings..."
 export CLANG_ROOT="$PWD/clang"
 export PATH="$CLANG_ROOT/bin:/usr/bin:$PATH"
@@ -43,17 +43,11 @@ export MAKE_ARGS=(
 
 NEUTRON_REPO="Neutron-Toolchains/clang-build-catalogue"
 
-if [[ -x "$CLANG_ROOT/bin/clang" && -f "$CLANG_ROOT/build.info" ]]; then
-    echo "-- Using cached Neutron clang at $CLANG_ROOT (tag $(cat "$CLANG_ROOT/build.info"))"
+[ -n "$NEUTRON_TAG" ] || die "NEUTRON_TAG is not set (scripts/sources.lock)"
+if [[ -x "$CLANG_ROOT/bin/clang" && -f "$CLANG_ROOT/build.info" && "$(cat "$CLANG_ROOT/build.info")" = "$NEUTRON_TAG" ]]; then
+    echo "-- Using cached Neutron clang at $CLANG_ROOT (tag $NEUTRON_TAG)"
 else
-    echo "-- Fetching latest Neutron clang tag..."
-    NEUTRON_TAG=$(curl -fsSL "https://raw.githubusercontent.com/${NEUTRON_REPO}/main/latest.txt" \
-                  | grep -A1 '^\[tag\]' | tail -n1 | tr -d '[:space:]')
-    if [[ -z "$NEUTRON_TAG" ]]; then
-        echo "-- Fatal: Failed to fetch latest Neutron tag!"
-        exit 1
-    fi
-    echo "-- Latest tag: $NEUTRON_TAG"
+    echo "-- Neutron clang tag: $NEUTRON_TAG"
 
     NEUTRON_TARBALL="neutron-clang-${NEUTRON_TAG}.tar.zst"
     NEUTRON_URL="https://github.com/${NEUTRON_REPO}/releases/download/${NEUTRON_TAG}/${NEUTRON_TARBALL}"

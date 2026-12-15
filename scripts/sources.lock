@@ -1,0 +1,27 @@
+# Pinned external inputs for the Nebula build (sourced by scripts/lib.sh).
+# Every remote script, patch and repo is fetched at the commit below, so two
+# runs of the same commit of this repo build the same kernel from the same
+# inputs (the ROM kernel tree itself still tracks its branch head; its SHA is
+# recorded in the release notes).
+# Bump: scripts/bump-sources.sh (or the "Bump pinned sources" workflow).
+# Override one input for a test run: export the variable before build.sh.
+
+# KernelSU fork (BakaSU) - setup.sh and the KernelSU clone
+: "${BAKASU_REF:=963810b7a14406599ced98b8d64107921b01a951}"
+# NonGKI_Kernel_Build_2nd - SUSFS 4.14 patch, SUSFS inline hooks, ReKernel
+: "${NONGKI_REF:=9cf4a5cf8598f4ed0cb4ecf3513702eaf0d32a4b}"
+# Baseband Guard
+: "${BBG_REF:=48d9fdea643bcb41d204541400e9d8656b97a54f}"
+# NoMount (release tag)
+: "${NOMOUNT_REF:=v2.3.1}"
+# Droidspaces kernel patches and systemd backports
+: "${DROIDSPACES_OSS_REF:=7a4822dc5996bec1d01eb2627960c41b1ed482a1}"
+: "${DROIDSPACES_BACKPORTS_REF:=be24159e5cc264b4491f5416d8efd9504031c42b}"
+# Lineage_Hide procfs scrub
+: "${LINEAGE_HIDE_REF:=11ed106914bf5aa76ffd39e40cca5b623ee0b273}"
+# TheSillyOk kernel_ls_patches (fix_lto, kpatch_fix)
+: "${LS_PATCHES_REF:=560597ef77b87542dab3844123389c21a34373ab}"
+# AnyKernel3 packer
+: "${ANYKERNEL3_REF:=30600775cb6074c750861204af79d6a287af5733}"
+# Neutron clang release tag (clang-build-catalogue)
+: "${NEUTRON_TAG:=06092026}"

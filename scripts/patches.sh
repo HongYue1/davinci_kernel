@@ -1,31 +1,11 @@
 #!/bin/bash
 echo "- Applying device specific patches for $DEVICE_IMPORT..."
 
-# Patcher helper - 1.6
-apply_patches() {
-    for patch_url in "$@"; do
-        echo "-- Applying patch: $(basename "$patch_url")"
-        if [[ "$patch_url" == http://* || "$patch_url" == https://* ]]; then
-            curl -sL --fail --retry 3 "$patch_url" -o /tmp/temp_patch.patch
-        else
-            cp "$patch_url" /tmp/temp_patch.patch
-        fi
-        if [ -s /tmp/temp_patch.patch ]; then
-            if patch --dry-run -R -p1 --fuzz=5 < /tmp/temp_patch.patch > /dev/null 2>&1; then
-                echo "-- Already applied upstream, skipping: $(basename "$patch_url")"
-                continue
-            fi
-            patch -s -p1 --fuzz=5 < /tmp/temp_patch.patch || { echo "Fatal: Failed to apply patch!"; exit 1; }
-        else
-            echo "Fatal: Failed to fetch patch from $patch_url"
-            exit 1
-        fi
-    done
-}
+# apply_patches comes from scripts/lib.sh (fuzz policy: PATCH_FUZZ, STRICT_PATCHES)
 
 # Shared patches for 4.14
-LTO_PATCH="https://github.com/TheSillyOk/kernel_ls_patches/raw/refs/heads/master/fix_lto.patch"
-KPATCH_PATCH="https://github.com/TheSillyOk/kernel_ls_patches/raw/refs/heads/master/kpatch_fix.patch"
+LTO_PATCH="$(raw_url TheSillyOk/kernel_ls_patches "$LS_PATCHES_REF" fix_lto.patch)"
+KPATCH_PATCH="$(raw_url TheSillyOk/kernel_ls_patches "$LS_PATCHES_REF" kpatch_fix.patch)"
 
 # Apply LTO and kpatch patches for 4.14
 echo "-- Applying LTO patches..."

@@ -1,0 +1,26 @@
+# Expectations checked against out/.config by scripts/check_config.sh.
+# Every option the build scripts append to the defconfig is checked anyway
+# (a mismatch is a warning); this file adds:
+#   REQUIRED CONFIG_X=v  -> build fails if out/.config differs
+#   WANTED   CONFIG_X=v  -> warning only
+#   IGNORE   CONFIG_X    -> known, accepted drop: no warning
+
+# Root, hiding and the features the release notes advertise
+REQUIRED CONFIG_KSU=y
+REQUIRED CONFIG_KSU_SUSFS=y
+REQUIRED CONFIG_KSU_SUSFS_SUS_PATH=y
+REQUIRED CONFIG_KSU_SUSFS_SUS_MOUNT=y
+REQUIRED CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+REQUIRED CONFIG_NOMOUNT=y
+REQUIRED CONFIG_BBG=y
+REQUIRED CONFIG_SCHED_BORE=y
+REQUIRED CONFIG_LRU_GEN=y
+REQUIRED CONFIG_TCP_CONG_BBR3=y
+REQUIRED CONFIG_NET_SCH_CAKE=y
+REQUIRED CONFIG_LTO_CLANG=y
+REQUIRED CONFIG_REKERNEL=y
+REQUIRED CONFIG_ZRAM_SIZE_OVERRIDE=3
+
+# Options that no Kconfig of the tree defines (requests meant for newer
+# kernels, e.g. FW_LOADER_COMPRESS, ZRAM_DEF_COMP_LZ4) are listed as notes in
+# the report, not as warnings, so they need no IGNORE line.

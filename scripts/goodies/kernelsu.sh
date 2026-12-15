@@ -1,17 +1,20 @@
 #!/bin/bash
 
 # Default exports
-export SUSFS_PATCH="https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd/raw/refs/heads/mainline/Patches/Patch/susfs_patch_to_${KERNEL_VERSION}.patch"
+NONGKI_REPO="JackA1ltman/NonGKI_Kernel_Build_2nd"
+export SUSFS_PATCH="$(raw_url "$NONGKI_REPO" "$NONGKI_REF" "Patches/Patch/susfs_patch_to_${KERNEL_VERSION}.patch")"
 
 echo "-- Setting up KernelSU integration: BakaSU SusFS"
 
-KSU_SETUP_URI="https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh"
-KSU_SETUP_BRANCH="main"
-KSU_HOOK="https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd/raw/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh"
+KSU_SETUP_URI="$(raw_url Baka-SU/BakaSU "$BAKASU_REF" kernel/setup.sh)"
+KSU_HOOK="$(raw_url "$NONGKI_REPO" "$NONGKI_REF" Patches/susfs_inline_hook_patches.sh)"
 
 # Setup KernelSU
 echo "-- Running KernelSU setup script..."
-curl -LSs --fail --retry 3 "$KSU_SETUP_URI" | bash -s "$KSU_SETUP_BRANCH" &> /dev/null || { echo "Fatal: KSU setup script failed to download/run!"; exit 1; }
+run_remote ksu-setup "$KSU_SETUP_URI" "$BAKASU_REF"
+# setup.sh falls back to the default branch when the checkout fails; refuse that.
+[ "$(git -C KernelSU rev-parse HEAD 2>/dev/null)" = "$(git -C KernelSU rev-parse "$BAKASU_REF^{commit}" 2>/dev/null)" ] \
+    || die "KernelSU is not at BAKASU_REF=$BAKASU_REF"
 
 # Resolve BakaSU's version
 echo "-- Resolving BakaSU version from the setup clone..."
@@ -38,14 +41,17 @@ echo "-- Enabling KernelSU configs..."
 echo "CONFIG_KSU=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_MULTI_MANAGER_SUPPORT=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KPM=n" >> $MAIN_DEFCONFIG
-echo "CONFIG_KSU_MANUAL_HOOK=y" >> $MAIN_DEFCONFIG
+# Hook method is a Kconfig choice: KSU_SUSFS (inline hooks) below wins, so
+# KSU_MANUAL_HOOK is not set here (olddefconfig dropped it anyway).
 echo "CONFIG_HAVE_SYSCALL_TRACEPOINTS=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_THREAD_INFO_IN_TASK=y" >> $MAIN_DEFCONFIG
 
 # SUSFS Logic
 echo "-- Setting up SUSFS support for KernelSU..."
 echo "-- Applying SUSFS patch to the kernel source..."
-wget -qO- "$SUSFS_PATCH" | patch -s -p1 --fuzz=5
+# The SUSFS patch is known to need fuzz on these trees; the fix-ups below repair
+# the hunks fuzz misplaces, so it keeps PATCH_FUZZ but never STRICT_PATCHES.
+STRICT_PATCHES=0 apply_patches "$SUSFS_PATCH"
 echo "CONFIG_KSU_SUSFS=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> $MAIN_DEFCONFIG
@@ -56,7 +62,7 @@ echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_SUSFS_SUS_MAP=y" >> $MAIN_DEFCONFIG
-echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> $MAIN_DEFCONFIG
+# KSU_SUSFS_TRY_UMOUNT no longer exists in BakaSU's Kconfig.
 
 # SUSFS patch workaround
 # Check if the patch is already present in path_openat's opening lines
@@ -127,7 +133,7 @@ in_sus_map && /return/ {
 
 # Apply KSU Hooks
 echo "-- Applying KernelSU hooks..."
-curl -LSs --fail --retry 3 "$KSU_HOOK" | bash &> /dev/null || { echo "Fatal: KSU hook script failed to download/run!"; exit 1; }
+run_remote ksu-hooks "$KSU_HOOK"
 
 sed -i 's/ksu_handle_stat(&dfd, &fname, &flag);/ksu_handle_stat(\&dfd, \&fname, \&flags);/g' fs/stat.c
 

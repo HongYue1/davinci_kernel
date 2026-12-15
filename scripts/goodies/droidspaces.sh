@@ -4,8 +4,7 @@
 # The upstream GKI/5.4+ paths do not apply to this tree and are dropped.
 
 DROIDSPACES_BACKPORTS="${DROIDSPACES_BACKPORTS:-true}"
-DROIDSPACES_BACKPORTS_REF="${DROIDSPACES_BACKPORTS_REF:-main}"
-DROIDSPACES_OSS_REF="${DROIDSPACES_OSS_REF:-main}"
+# DROIDSPACES_BACKPORTS_REF and DROIDSPACES_OSS_REF are pinned in scripts/sources.lock
 
 DS_OSS_PATCHES="${DROIDSPACES_OSS_PATCHES:-https://raw.githubusercontent.com/ravindu644/Droidspaces-OSS/${DROIDSPACES_OSS_REF}/Documentation/resources/kernel-patches}"
 DS_BACKPORTS_RAW="${DROIDSPACES_BACKPORTS_RAW:-https://raw.githubusercontent.com/Droidspaces/droidspaces-backports/${DROIDSPACES_BACKPORTS_REF}}"
@@ -320,7 +319,8 @@ ds_apply_nongki_configs() {
 # --- systemd 258-262 backports --------------------------------------------
 
 ds_backport_file() {
-    local rel="$1" file="$DS_BACKPORT_CACHE/${rel//\//_}"
+    local rel="$1" file
+    file="$DS_BACKPORT_CACHE/${rel//\//_}"
 
     if [ ! -s "$file" ]; then
         if ! ds_fetch "$DS_BACKPORTS_RAW/$rel" "$file" || [ ! -s "$file" ]; then
