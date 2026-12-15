@@ -81,6 +81,14 @@ if [ "$ROM_IMPORT" != "pixelos" ] && [ "$ROM_IMPORT" != "derpfest" ]; then
     apply_patches "scripts/goodies/patches/mglru/$ROM_IMPORT.patch"
 fi
 
+# kswapd: while no allocation is waiting for it, restart each reclaim pass at the
+# lowest scan priority instead of escalating (Sultan Alsawaf's floral change;
+# PixelOS already carries it).
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying kswapd early stop..."
+    apply_patches "scripts/goodies/patches/kswapd/$ROM_IMPORT.patch"
+fi
+
 echo "-- Applying schedutil iowait boost cap patch..."
 apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 
