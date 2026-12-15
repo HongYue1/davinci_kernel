@@ -1,0 +1,25 @@
+dm verity: run verification on a high-priority workqueue
+
+Every read from a dm-verity device (system, vendor, product) waits for
+the kverityd work item; queueing it behind normal-priority kworkers adds
+latency to cold reads such as app launches. Upstream dm-verity and the
+Android common kernels use WQ_HIGHPRI for this workqueue.
+
+---
+diff --git a/drivers/md/dm-verity-target.c b/drivers/md/dm-verity-target.c
+index d5f97841b..36e12e253 100644
+--- a/drivers/md/dm-verity-target.c
++++ b/drivers/md/dm-verity-target.c
+@@ -1219,7 +1219,11 @@ int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
+ 	}
+ 
+ 	/* WQ_UNBOUND greatly improves performance when running on ramdisk */
+-	v->verify_wq = alloc_workqueue("kverityd", WQ_CPU_INTENSIVE | WQ_MEM_RECLAIM | WQ_UNBOUND, num_online_cpus());
++	/*
++	 * WQ_HIGHPRI: every read from the verity device waits for this
++	 * work, so do not queue it behind normal-priority kworkers.
++	 */
++	v->verify_wq = alloc_workqueue("kverityd", WQ_CPU_INTENSIVE | WQ_MEM_RECLAIM | WQ_UNBOUND | WQ_HIGHPRI, num_online_cpus());
+ 	if (!v->verify_wq) {
+ 		ti->error = "Cannot allocate workqueue";
+ 		r = -ENOMEM;
