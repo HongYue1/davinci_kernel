@@ -34,9 +34,15 @@ on:
 permissions:
   contents: read
 
+# One run per workflow+ref; a release run is never cancelled mid-upload
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   determine_roms:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       roms: ${{ steps.set.outputs.roms }}
     steps:
@@ -70,9 +76,14 @@ jobs:
   build:
     needs: determine_roms
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 3G
+      # Hits survive path changes and __DATE__/__TIME__
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: "true"
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
     strategy:
       fail-fast: false
       matrix:
@@ -145,15 +156,29 @@ jobs:
           path: android_kernel_xiaomi_sm6150/clang
           key: neutron-clang-clean-${{ steps.neutron_tag.outputs.tag }}
 
+      # CONFIG_THINLTO links with --thinlto-cache-dir=.thinlto-cache (kernel Makefile);
+      # keeping it across runs lets ld.lld reuse unchanged LTO backend objects
+      - name: Restore ThinLTO cache
+        uses: actions/cache/restore@v6
+        with:
+          path: android_kernel_xiaomi_sm6150/out/.thinlto-cache
+          key: thinlto-davinci-${{ matrix.rom }}-${{ steps.neutron_tag.outputs.tag }}-${{ github.run_id }}
+          restore-keys: |
+            thinlto-davinci-${{ matrix.rom }}-${{ steps.neutron_tag.outputs.tag }}-
+
       - name: Compile the kernel
         env:
           BORE_VARIANT: ${{ inputs.bore_variant || 'hybrid' }}
         run: |
           echo "Starting to compile..."
+          ccache -z
+          START=$(date +%s)
           cd android_kernel_xiaomi_sm6150/
           ./build.sh ${{ matrix.rom }} davinci
           cd ..
-          ccache -s
+          echo "Build wall time: $(( $(date +%s) - START ))s"
+          ccache -s -v
+          du -sh android_kernel_xiaomi_sm6150/out/.thinlto-cache 2>/dev/null || true
 
       - name: Upload build logs
         if: always()
@@ -170,6 +195,13 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-davinci-${{ matrix.rom }}-${{ github.run_id }}
+
+      - name: Save ThinLTO cache
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: android_kernel_xiaomi_sm6150/out/.thinlto-cache
+          key: thinlto-davinci-${{ matrix.rom }}-${{ steps.neutron_tag.outputs.tag }}-${{ github.run_id }}
 
       - name: Collect release metadata
         id: meta
@@ -224,6 +256,7 @@ jobs:
 
           echo "kernel_version=$KERNEL_VERSION" >> $GITHUB_OUTPUT
           echo "rom_version=$ROM_VERSION" >> $GITHUB_OUTPUT
+          echo "rom_sha=$(git rev-parse --short=12 HEAD)" >> $GITHUB_OUTPUT
           echo "clang_display=$CLANG_DISPLAY" >> $GITHUB_OUTPUT
           echo "ksu_name=$KSU_NAME" >> $GITHUB_OUTPUT
           echo "ksu_code=$KSU_CODE" >> $GITHUB_OUTPUT
@@ -267,6 +300,8 @@ jobs:
           cp "$ZIPNAME" "$STAGE/"
           echo "${{ matrix.display }}" > "$STAGE/display.txt"
           echo "${{ steps.meta.outputs.rom_version }}" > "$STAGE/rom_version.txt"
+          echo "${{ steps.meta.outputs.rom_sha }}" > "$STAGE/rom_sha.txt"
+          echo "${{ matrix.repo }}" > "$STAGE/rom_repo.txt"
           echo "${{ steps.meta.outputs.kernel_version }}" > "$STAGE/kernel_version.txt"
           echo "${{ steps.meta.outputs.ksu_name }}" > "$STAGE/ksu_name.txt"
           echo "${{ steps.meta.outputs.ksu_code }}" > "$STAGE/ksu_code.txt"
@@ -284,6 +319,7 @@ jobs:
     needs: build
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -344,7 +380,14 @@ jobs:
             if [ -f "/tmp/release_stage_${rom}/rom_version.txt" ]; then
               display=$(cat "/tmp/release_stage_${rom}/display.txt")
               rom_version=$(cat "/tmp/release_stage_${rom}/rom_version.txt")
-              printf '**%s**: `%s`\n' "$display" "$rom_version" >> /tmp/rom_lines.txt
+              rom_sha=$(cat "/tmp/release_stage_${rom}/rom_sha.txt" 2>/dev/null)
+              rom_repo=$(cat "/tmp/release_stage_${rom}/rom_repo.txt" 2>/dev/null)
+              if [ -n "$rom_sha" ] && [ -n "$rom_repo" ]; then
+                printf '**%s**: `%s` ([`%s`](https://github.com/%s/commit/%s))\n' \
+                  "$display" "$rom_version" "$rom_sha" "$rom_repo" "$rom_sha" >> /tmp/rom_lines.txt
+              else
+                printf '**%s**: `%s`\n' "$display" "$rom_version" >> /tmp/rom_lines.txt
+              fi
             fi
           done
 
@@ -380,6 +423,7 @@ jobs:
             **SusFS**: `${{ steps.assemble.outputs.susfs_version }}`
             **NoMount**: `${{ steps.assemble.outputs.nomount_version }}`
             **Built with**: `${{ steps.assemble.outputs.clang_display }}`
+            **Build scripts**: [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
 
             ${{ steps.assemble.outputs.rom_lines }}
 
@@ -413,7 +457,8 @@ jobs:
             if [ -f "/tmp/release_stage_${rom}/rom_version.txt" ]; then
               display=$(cat "/tmp/release_stage_${rom}/display.txt")
               rom_version=$(cat "/tmp/release_stage_${rom}/rom_version.txt")
-              ROM_LINES_HTML="${ROM_LINES_HTML}<b>${display}</b>  <code>${rom_version}</code>
+              rom_sha=$(cat "/tmp/release_stage_${rom}/rom_sha.txt" 2>/dev/null)
+              ROM_LINES_HTML="${ROM_LINES_HTML}<b>${display}</b>  <code>${rom_version}</code>${rom_sha:+ (<code>${rom_sha}</code>)}
           "
             fi
           done
