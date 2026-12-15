@@ -1,0 +1,88 @@
+Subject: [PATCH] f2fs: reduce expensive checkpoint trigger frequency (PixelOS)
+
+Backport of upstream aaf8c0b9ae04 ("f2fs: reduce expensive checkpoint
+trigger frequency", v6.11; also in linux-4.19-cip). Since bbf156f7afa7
+("f2fs: fix lost xattrs of directories") any xattr update on a directory
+(every mkdir's security.selinux label, fscrypt contexts) set SBI_NEED_CP,
+so the next fsync() of any regular file did a full checkpoint. Record the
+directory in a new XATTR_DIR_INO list instead and checkpoint only when the
+fsync'ed file's parent is in it (CP_XATTR_DIR); fsync_mode=strict keeps
+the old behaviour.
+PixelOS layout: its xattr.c already has the 'same:' label, so only the
+SBI_NEED_CP branch changes; the existing CP_PARENT_XATTR_SET check stays.
+
+---
+diff --git a/fs/f2fs/f2fs.h b/fs/f2fs/f2fs.h
+index 2eeb2c1..3af0b79 100644
+--- a/fs/f2fs/f2fs.h
++++ b/fs/f2fs/f2fs.h
+@@ -275,6 +275,7 @@ enum {
+ 	APPEND_INO,		/* for append ino list */
+ 	UPDATE_INO,		/* for update ino list */
+ 	TRANS_DIR_INO,		/* for trasactions dir ino list */
++	XATTR_DIR_INO,		/* for xattr updated dir ino list */
+ 	FLUSH_INO,		/* for multiple device flushing */
+ 	MAX_INO_ENTRY,		/* max. list */
+ };
+@@ -1157,6 +1158,7 @@ enum cp_reason_type {
+ 	CP_SPEC_LOG_NUM,
+ 	CP_RECOVER_DIR,
+ 	CP_PARENT_XATTR_SET,
++	CP_XATTR_DIR,
+ };
+ 
+ enum iostat_type {
+diff --git a/fs/f2fs/file.c b/fs/f2fs/file.c
+index c44231b..fddeb6c 100644
+--- a/fs/f2fs/file.c
++++ b/fs/f2fs/file.c
+@@ -219,6 +219,9 @@ static inline enum cp_reason_type need_do_checkpoint(struct inode *inode)
+ 		f2fs_exist_written_data(sbi, F2FS_I(inode)->i_pino,
+ 							TRANS_DIR_INO))
+ 		cp_reason = CP_RECOVER_DIR;
++	else if (f2fs_exist_written_data(sbi, F2FS_I(inode)->i_pino,
++							XATTR_DIR_INO))
++		cp_reason = CP_XATTR_DIR;
+ 
+ 	return cp_reason;
+ }
+diff --git a/fs/f2fs/xattr.c b/fs/f2fs/xattr.c
+index 4ed19ba..c73cfb6 100644
+--- a/fs/f2fs/xattr.c
++++ b/fs/f2fs/xattr.c
+@@ -774,8 +774,19 @@ static int __f2fs_setxattr(struct inode *inode, int index,
+ 			!strcmp(name, F2FS_XATTR_NAME_ENCRYPTION_CONTEXT))
+ 		f2fs_set_encrypted_inode(inode);
+ 	f2fs_mark_inode_dirty_sync(inode, true);
+-	if (!error && S_ISDIR(inode->i_mode))
+-		set_sbi_flag(F2FS_I_SB(inode), SBI_NEED_CP);
++	/*
++	 * In strict mode fsync() always checkpoints for full metadata
++	 * consistency; otherwise only when the parent's xattr was updated
++	 * (upstream aaf8c0b9ae04 "f2fs: reduce expensive checkpoint trigger
++	 * frequency").
++	 */
++	if (S_ISDIR(inode->i_mode)) {
++		if (F2FS_OPTION(F2FS_I_SB(inode)).fsync_mode == FSYNC_MODE_STRICT)
++			set_sbi_flag(F2FS_I_SB(inode), SBI_NEED_CP);
++		else
++			f2fs_add_ino_entry(F2FS_I_SB(inode), inode->i_ino,
++					   XATTR_DIR_INO);
++	}
+ 
+ same:
+ 	if (is_inode_flag_set(inode, FI_ACL_MODE)) {
+diff --git a/include/trace/events/f2fs.h b/include/trace/events/f2fs.h
+index 5ef4ba2..b65118b 100644
+--- a/include/trace/events/f2fs.h
++++ b/include/trace/events/f2fs.h
+@@ -156,7 +156,8 @@ TRACE_DEFINE_ENUM(CP_RESIZE);
+ 		{ CP_FASTBOOT_MODE,	"fastboot mode" },		\
+ 		{ CP_SPEC_LOG_NUM,	"log type is 2" },		\
+ 		{ CP_RECOVER_DIR,	"dir needs recovery" },		\
+-		{ CP_PARENT_XATTR_SET,	"parent xattr is set" })
++		{ CP_PARENT_XATTR_SET,	"parent xattr is set" },	\
++		{ CP_XATTR_DIR,		"dir's xattr updated" })
+ 
+ #define show_shutdown_mode(type)					\
+ 	__print_symbolic(type,						\

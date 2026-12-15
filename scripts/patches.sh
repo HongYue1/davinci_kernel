@@ -103,6 +103,16 @@ echo "-- Enabling RPM sleep stats without debugfs..."
 sed -i '/^config QTI_RPM_STATS_LOG$/,/^config /{/depends on DEBUG_FS/d}' drivers/soc/qcom/Kconfig
 echo "CONFIG_QTI_RPM_STATS_LOG=y" >> $MAIN_DEFCONFIG
 
+# f2fs: a directory xattr write (each mkdir's SELinux label) made the next fsync()
+# of any file a full checkpoint; upstream aaf8c0b9 checkpoints only when the
+# file's parent changed. crDroid already carries it.
+echo "-- Applying f2fs checkpoint frequency fix..."
+case "$ROM_IMPORT" in
+    pixelos) apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint-pixelos.patch" ;;
+    crdroid) echo "-- crDroid already has it, skipping" ;;
+    *)       apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint.patch" ;;
+esac
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
