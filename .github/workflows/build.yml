@@ -23,6 +23,10 @@ on:
         description: 'BORE scheduler variant: hybrid or 510'
         type: string
         default: hybrid
+      selinux_develop:
+        description: 'Allow runtime SELinux permissive (CONFIG_SECURITY_SELINUX_DEVELOP)'
+        type: boolean
+        default: false
 
 # Build jobs run third-party setup scripts: they get a read-only token.
 permissions:
@@ -151,6 +155,7 @@ jobs:
       - name: Compile the kernel
         env:
           BORE_VARIANT: ${{ inputs.bore_variant || 'hybrid' }}
+          SELINUX_DEVELOP: ${{ inputs.selinux_develop }}
         run: |
           echo "Starting to compile..."
           ccache -z

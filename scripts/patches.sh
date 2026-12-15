@@ -70,7 +70,13 @@ echo "CONFIG_THINLTO=y" >> $MAIN_DEFCONFIG
 
 echo "CONFIG_MODVERSIONS=n" >> $MAIN_DEFCONFIG
 echo "CONFIG_EROFS_FS=y" >> $MAIN_DEFCONFIG
-echo "CONFIG_SECURITY_SELINUX_DEVELOP=y" >> $MAIN_DEFCONFIG
+# SELinux develop mode (runtime setenforce 0) is opt-in: workflow input selinux_develop
+# Kconfig defaults it to y, so it has to be turned off explicitly.
+if [ "${SELINUX_DEVELOP:-false}" = "true" ]; then
+    echo "CONFIG_SECURITY_SELINUX_DEVELOP=y" >> $MAIN_DEFCONFIG
+else
+    echo "CONFIG_SECURITY_SELINUX_DEVELOP=n" >> $MAIN_DEFCONFIG
+fi
 echo "CONFIG_KALLSYMS_ALL=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_LZ4=y" >> $MAIN_DEFCONFIG

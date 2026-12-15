@@ -26,6 +26,10 @@ on:
         description: 'Build crDroid'
         type: boolean
         default: true
+      selinux_develop:
+        description: 'Allow runtime SELinux permissive (CONFIG_SECURITY_SELINUX_DEVELOP)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,6 +49,7 @@ jobs:
       build_derpfest: ${{ github.event_name != 'workflow_dispatch' || inputs.build_derpfest }}
       build_crdroid: ${{ github.event_name != 'workflow_dispatch' || inputs.build_crdroid }}
       bore_variant: ${{ inputs.bore_variant || 'hybrid' }}
+      selinux_develop: ${{ github.event_name == 'workflow_dispatch' && inputs.selinux_develop || false }}
 
   artifacts:
     needs: build
