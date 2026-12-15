@@ -74,6 +74,13 @@ apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
+# Display: drop the sde encoder's 300 us CPU_DMA_LATENCY vote on CPU0-1 (held
+# them in WFI for every frame stream); PixelOS and crDroid ship without it.
+if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
+    echo "-- Applying display sde pm_qos removal..."
+    apply_patches "scripts/goodies/patches/display/sde-pmqos/$ROM_IMPORT.patch"
+fi
+
 # PixelOS lags LineageOS on vendor security fixes for the same SoC (adsprpc
 # CVE-2024-43047, kgsl, smcinvoke, npu, Wi-Fi, audio DSP, camera, usb;,
 # #43). Refreshed LOS commits; already-present ones are skipped. Must run before
