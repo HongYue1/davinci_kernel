@@ -19,6 +19,10 @@ Then, as root:
     su -c /data/local/tmp/usb-drive.sh status
     su -c /data/local/tmp/usb-drive.sh off                                 # eject, back to MTP/adb
 
+`on` and `off` continue in the background and log to
+`/data/local/tmp/usb-drive.log`: the adb connection drops for a moment while
+the phone re-enumerates on USB. `status` shows the last lines of that log.
+
 Keep images under `/data` (`/data/local/tmp`, or `/data/media/0`, which is
 your internal storage), not under the `/sdcard` view. Do not open the same
 image on the phone while the computer uses it, and eject it on the computer
@@ -39,8 +43,10 @@ init creates the `mass_storage.0` gadget function at boot. `on`:
    change while no image is attached),
 3. attaches the image (`lun.0/file`),
 4. switches `sys.usb.config` to `mass_storage,adb` (or `mass_storage` if adb
-   was off), so init relinks the gadget with adb + the drive (VID 05C6,
-   PID 9015) and rebinds the controller; adb keeps working.
+   was off), so the gadget is relinked with adb + the drive (VID 05C6,
+   PID 9015) and the controller rebinds; adb comes back after a moment.
+   With the USB gadget HAL `sys.usb.state` stays empty, so the script waits
+   for `sys.usb.config` and a bound controller instead.
 
 `off` ejects the image, puts the saved `sys.usb.config` back and then calls
 `svc usb setFunctions` with the saved functions, so the framework and the USB

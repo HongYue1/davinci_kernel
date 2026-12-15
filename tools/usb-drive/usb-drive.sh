@@ -15,6 +15,7 @@ G=${USB_GADGET:-/config/usb_gadget/g1}
 F=$G/functions/mass_storage.0
 L=$F/lun.0
 STATE=${USB_DRIVE_STATE:-/data/local/tmp/usb-drive.state}
+LOG=${USB_DRIVE_LOG:-/data/local/tmp/usb-drive.log}
 
 die() { echo "usb-drive: $*" >&2; exit 1; }
 note() { echo "usb-drive: $*"; }
@@ -24,15 +25,34 @@ need_root() {
 	[ -d "$L" ] || die "$L not found (no configfs mass storage function)"
 }
 
-# wait_state VALUE SECONDS: wait until sys.usb.state is VALUE
-wait_state() {
-	n=0
+# wait_gadget CONFIG SECONDS: wait until sys.usb.config reads CONFIG and the
+# controller is bound again. sys.usb.state stays empty with the USB gadget HAL,
+# so it is only reported, not waited for.
+wait_gadget() {
+	sleep 2
+	n=2
 	while [ "$n" -lt "$2" ]; do
-		[ "$(getprop sys.usb.state)" = "$1" ] && return 0
+		if [ "$(getprop sys.usb.config)" = "$1" ] && [ -n "$(cat "$G/UDC" 2>/dev/null)" ]; then
+			return 0
+		fi
 		sleep 1
 		n=$((n + 1))
 	done
 	return 1
+}
+
+# The adb connection drops while the gadget re-enumerates, which would kill a
+# script run through 'adb shell'. Run on/off detached, logging to $LOG.
+detach() {
+	if [ -z "$USB_DRIVE_DETACHED" ]; then
+		: > "$LOG"
+		USB_DRIVE_DETACHED=1 nohup sh "$0" "$@" >> "$LOG" 2>&1 < /dev/null &
+		sleep 1
+		cat "$LOG"
+		echo "usb-drive: running in the background (adb may reconnect); see '$0 status' or $LOG"
+		exit 0
+	fi
+	trap '' HUP
 }
 
 eject() {
@@ -42,7 +62,7 @@ eject() {
 
 functions_now() {
 	# 'svc usb getFunctions' lists the framework functions (adb is separate)
-	svc usb getFunctions 2>/dev/null | tr -d '\r' | tr ',' '\n' | grep -v -e '^adb$' -e '^$' | tr '\n' ',' | sed 's/,$//'
+	svc usb getFunctions 2>&1 | tr -d '\r' | tr ',' '\n' | grep -v -e '^adb$' -e '^$' | tr '\n' ',' | sed 's/,$//'
 }
 
 cmd_on() {
@@ -79,7 +99,7 @@ cmd_on() {
 	esac
 	if [ "$cfg" != "$want" ]; then
 		setprop sys.usb.config "$want"
-		wait_state "$want" 10 || die "gadget did not switch to $want (sys.usb.state=$(getprop sys.usb.state)); run '$0 off'"
+		wait_gadget "$want" 15 || die "gadget did not switch to $want (sys.usb.config=$(getprop sys.usb.config), UDC=$(cat "$G/UDC" 2>/dev/null)); run '$0 off'"
 	fi
 	note "sharing $img (ro=$ro cdrom=$cdrom) as $want"
 	note "if the drive goes away after a replug or a USB mode change, run 'on' again"
@@ -97,7 +117,7 @@ cmd_off() {
 	case "$(getprop sys.usb.config)" in
 	mass_storage*)
 		setprop sys.usb.config "$cfg"
-		wait_state "$cfg" 10 || note "sys.usb.state is $(getprop sys.usb.state), expected $cfg"
+		wait_gadget "$cfg" 15 || note "gadget did not report $cfg yet (sys.usb.config=$(getprop sys.usb.config))"
 		;;
 	esac
 	# let the framework and the gadget HAL put the normal functions back
@@ -111,15 +131,19 @@ cmd_off() {
 
 cmd_status() {
 	echo "sys.usb.config=$(getprop sys.usb.config) sys.usb.state=$(getprop sys.usb.state)"
-	echo "UDC=$(cat $G/UDC 2>/dev/null)"
-	echo "file=$(cat $L/file 2>/dev/null) ro=$(cat $L/ro 2>/dev/null) cdrom=$(cat $L/cdrom 2>/dev/null) removable=$(cat $L/removable 2>/dev/null)"
+	echo "UDC=$(cat "$G/UDC" 2>/dev/null)"
+	echo "file=$(cat "$L/file" 2>/dev/null) ro=$(cat "$L/ro" 2>/dev/null) cdrom=$(cat "$L/cdrom" 2>/dev/null) removable=$(cat "$L/removable" 2>/dev/null)"
 	[ -f "$STATE" ] && echo "saved: $(tr '\n' ' ' < "$STATE")"
+	if [ -s "$LOG" ]; then
+		echo "last run ($LOG):"
+		tail -n 10 "$LOG"
+	fi
 	return 0
 }
 
 case "$1" in
-on) need_root; shift; cmd_on "$@" ;;
-off) need_root; cmd_off ;;
+on) need_root; detach "$@"; shift; cmd_on "$@" ;;
+off) need_root; detach "$@"; cmd_off ;;
 status) need_root; cmd_status ;;
 *) echo "usage: $0 on <image> [ro] [cdrom] | off | status" >&2; exit 2 ;;
 esac
