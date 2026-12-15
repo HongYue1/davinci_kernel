@@ -111,3 +111,43 @@ sed -i 's/pr_err("overlayfs: upperdir is in-use/pr_debug_once("overlayfs: upperd
 sed -i 's/pr_warn("overlayfs: upperdir is in-use/pr_debug_once("overlayfs: upperdir is in-use/' fs/overlayfs/super.c
 sed -i 's/pr_err("overlayfs: workdir is in-use/pr_debug_once("overlayfs: workdir is in-use/' fs/overlayfs/super.c
 sed -i 's/pr_warn("overlayfs: workdir is in-use/pr_debug_once("overlayfs: workdir is in-use/' fs/overlayfs/super.c
+
+# Charger: smblib_set_prop_input_suspend() starts with a debug dump_stack()
+# (all 4 ROM trees), so every input_suspend write, e.g. from a charge-limit
+# app, printed a full stack trace to dmesg. Drop that one line.
+SMB5_LIB=drivers/power/supply/qcom/smb5-lib.c
+if [ -f "$SMB5_LIB" ] && grep -q '^int smblib_set_prop_input_suspend(' "$SMB5_LIB"; then
+    echo "-- Removing debug dump_stack() from smblib_set_prop_input_suspend..."
+    awk '
+        /^int smblib_set_prop_input_suspend\(/ { infn = 1 }
+        infn && /^}/ { infn = 0 }
+        infn && /^[[:space:]]*dump_stack\(\);[[:space:]]*$/ { next }
+        { print }
+    ' "$SMB5_LIB" > "$SMB5_LIB.nebula" && mv "$SMB5_LIB.nebula" "$SMB5_LIB"
+    if awk '/^int smblib_set_prop_input_suspend\(/{f=1} f&&/^}/{exit} f&&/dump_stack\(\)/{found=1} END{exit !found}' "$SMB5_LIB"; then
+        echo "Fatal: dump_stack() still in smblib_set_prop_input_suspend"
+        exit 1
+    fi
+else
+    gh_warn "smb5-lib.c: smblib_set_prop_input_suspend not found, dump_stack removal skipped"
+fi
+
+# Meltdown sysfs said "Vulnerable" on Kryo 470: its silver cores (QCOM part
+# 0x805, A55-based) are missing from kpti_safe_list. Add them as upstream does
+# (MIDR_QCOM_KRYO_4XX_SILVER); gold cores pass via their CSV3 field. Text only:
+# KPTI is off in these builds either way.
+CPUFEAT=arch/arm64/kernel/cpufeature.c
+if grep -q 'kpti_safe_list\[\] = {' "$CPUFEAT" && ! grep -q 'ARM_CPU_IMP_QCOM, 0x805' "$CPUFEAT"; then
+    echo "-- Adding Kryo 4xx Silver to the kpti safe list..."
+    awk '
+        /kpti_safe_list\[\] = \{/ { inl = 1 }
+        inl && /MIDR_ALL_VERSIONS\(MIDR_CORTEX_A73\),/ {
+            print
+            print "\t\tMIDR_ALL_VERSIONS(MIDR_CPU_MODEL(ARM_CPU_IMP_QCOM, 0x805)), /* Kryo 4xx Silver, upstream MIDR_QCOM_KRYO_4XX_SILVER */"
+            inl = 0
+            next
+        }
+        { print }
+    ' "$CPUFEAT" > "$CPUFEAT.nebula" && mv "$CPUFEAT.nebula" "$CPUFEAT"
+    grep -q 'ARM_CPU_IMP_QCOM, 0x805' "$CPUFEAT" || gh_warn "cpufeature.c: kpti_safe_list layout changed, Kryo 4xx Silver not added"
+fi
