@@ -127,6 +127,15 @@ fi
 echo "-- Applying Boeffla wakelock blocker patch..."
 apply_patches "scripts/goodies/patches/boeffla/boeffla.patch"
 
+# dm-verity: verify on a WQ_HIGHPRI workqueue, as upstream and the Android
+# common kernels do; every cold read of system/vendor/product waits for it.
+echo "-- Applying dm-verity high-priority workqueue patch..."
+if [ "$ROM_IMPORT" = "pixelos" ]; then
+    apply_patches "scripts/goodies/patches/dm-verity/pixelos.patch"
+else
+    apply_patches "scripts/goodies/patches/dm-verity/common.patch"
+fi
+
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
