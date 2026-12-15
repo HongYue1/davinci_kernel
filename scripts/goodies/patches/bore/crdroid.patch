@@ -1,5 +1,5 @@
 diff --git a/include/linux/sched.h b/include/linux/sched.h
-index dc4d15f..cef058b 100644
+index b7e78a8650e8876f0ce9fb5322d27e022a7efe7f..c18fd87c2f45d2736eb673fa6eddf7a033f7f3b0 100644
 --- a/include/linux/sched.h
 +++ b/include/linux/sched.h
 @@ -508,6 +508,16 @@ struct sched_entity {
@@ -16,11 +16,11 @@ index dc4d15f..cef058b 100644
 +	u32				child_burst_cnt;
 +	u64				child_burst_last_cached;
 +#endif // CONFIG_SCHED_BORE
+ 
  	u64				nr_migrations;
  
- 	struct sched_statistics		statistics;
 diff --git a/include/linux/sched/task.h b/include/linux/sched/task.h
-index 72235af..8c6b660 100644
+index 72235af2385b302cbbc6e61cdfe2e2cbf0eb042a..8c6b660bd43324789ea18d94522a212e76fc6431 100644
 --- a/include/linux/sched/task.h
 +++ b/include/linux/sched/task.h
 @@ -51,6 +51,7 @@ extern asmlinkage void schedule_tail(struct task_struct *prev);
@@ -32,7 +32,7 @@ index 72235af..8c6b660 100644
  
  void __noreturn do_task_dead(void);
 diff --git a/init/Kconfig b/init/Kconfig
-index 5ec8af2..6d06e93 100644
+index 5ec8af22b1a646f4a67d963f79f61f216d3e03b0..6d06e9337b1059f76e838ecc126b02c31041afbb 100644
 --- a/init/Kconfig
 +++ b/init/Kconfig
 @@ -1059,6 +1059,25 @@ config NET_NS
@@ -62,10 +62,10 @@ index 5ec8af2..6d06e93 100644
  	bool "Automatic process group scheduling"
  	select CGROUPS
 diff --git a/kernel/fork.c b/kernel/fork.c
-index d3e7566..bd22c52 100644
+index 7f6815e677be5ae2f5823ead17c238c98d8e1ec3..80037ad9b47f2f3b3f81b1c16d135b1d11b28c5f 100644
 --- a/kernel/fork.c
 +++ b/kernel/fork.c
-@@ -2109,6 +2109,7 @@ static __latent_entropy struct task_struct *copy_process(
+@@ -2107,6 +2107,7 @@ static __latent_entropy struct task_struct *copy_process(
  	write_unlock_irq(&tasklist_lock);
  
  	proc_fork_connector(p);
@@ -74,7 +74,7 @@ index d3e7566..bd22c52 100644
  	cgroup_threadgroup_change_end(current);
  	perf_event_fork(p);
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index ed2cf5e..7b537bf 100644
+index 5000b3dec87d2f85b3e6052030eaf4fc8e079852..6f02e27ce5a989e07dcb5029b9fcf447cbe5f0d1 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -2327,6 +2327,158 @@ int wake_up_state(struct task_struct *p, unsigned int state)
@@ -261,7 +261,7 @@ index ed2cf5e..7b537bf 100644
  unsigned long to_ratio(u64 period, u64 runtime)
  {
  	if (runtime == RUNTIME_INF)
-@@ -6470,6 +6633,11 @@ void __init sched_init(void)
+@@ -6468,6 +6631,11 @@ void __init sched_init(void)
  	int i, j;
  	unsigned long alloc_size = 0, ptr;
  
@@ -274,7 +274,7 @@ index ed2cf5e..7b537bf 100644
  	wait_bit_init();
  
 diff --git a/kernel/sched/debug.c b/kernel/sched/debug.c
-index 90cf83d..c54356f 100644
+index 90cf83dee22f0d92b5edf570cec92e1c84569e53..c54356f3d3a2f54e773bf42ff8beffcb9cf46a34 100644
 --- a/kernel/sched/debug.c
 +++ b/kernel/sched/debug.c
 @@ -552,6 +552,9 @@ print_task(struct seq_file *m, struct rq *rq, struct task_struct *p)
@@ -288,7 +288,7 @@ index 90cf83d..c54356f 100644
  	SEQ_printf(m, " %d %d", task_node(p), task_numa_group_id(p));
  #endif
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index 19ba65a..0ebc102 100644
+index 19ba65af7c5a80ba95aa04bafec62bf2bf9a55bf..67011fade2d0fd0db6c80d925861f262021136da 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -87,10 +87,16 @@ walt_dec_cfs_rq_stats(struct cfs_rq *cfs_rq, struct task_struct *p) {}
@@ -540,10 +540,11 @@ index 19ba65a..0ebc102 100644
  
  	if (sysctl_sched_child_runs_first && curr && entity_before(curr, se)) {
 diff --git a/kernel/sysctl.c b/kernel/sysctl.c
-index ee6eb66..8b89c76 100644
+index cffa17bece4bbd2efe3b5010c9fd0cc2fe62bab1..71154c6c6efde8f313e7cc85be5b3dcfce81f1cc 100644
 --- a/kernel/sysctl.c
 +++ b/kernel/sysctl.c
-@@ -158,5 +158,18 @@
+@@ -157,6 +157,19 @@ static int minolduid;
+ static int ngroups_max = NGROUPS_MAX;
  static const int cap_last_cap = CAP_LAST_CAP;
  
 +#ifdef CONFIG_SCHED_BORE
@@ -562,7 +563,7 @@ index ee6eb66..8b89c76 100644
  /*this is needed for proc_doulongvec_minmax of sysctl_hung_task_timeout_secs */
  #ifdef CONFIG_DETECT_HUNG_TASK
  static unsigned long hung_task_timeout_max = (LONG_MAX/HZ);
-@@ -1365,6 +1377,78 @@ static struct ctl_table kern_table[] = {
+@@ -1363,6 +1376,78 @@ static struct ctl_table kern_table[] = {
  		.child		= key_sysctls,
  	},
  #endif

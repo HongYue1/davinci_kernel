@@ -1,8 +1,8 @@
 diff --git a/include/linux/sched.h b/include/linux/sched.h
-index 0093d32..42077d4 100644
+index f6f7dc2c91bba2f0ec876b175523dea789cadb8f..7f04b2ac72214ca6e27750cfc40d444af9b6eccd 100644
 --- a/include/linux/sched.h
 +++ b/include/linux/sched.h
-@@ -520,7 +520,16 @@ struct sched_entity {
+@@ -522,7 +522,16 @@ struct sched_entity {
  	u64				sum_exec_runtime;
  	u64				vruntime;
  	u64				prev_sum_exec_runtime;
@@ -21,10 +21,10 @@ index 0093d32..42077d4 100644
  
  	struct sched_statistics		statistics;
 diff --git a/init/Kconfig b/init/Kconfig
-index 2ebd7ea..f02d1ac 100644
+index 649a29db3b159014784a54b14f0eb3cc2f4270aa..a7f6d642ba691bc49d9321ed6a10ef51bc1c0221 100644
 --- a/init/Kconfig
 +++ b/init/Kconfig
-@@ -1152,6 +1152,25 @@ config SCHED_CASS
+@@ -1153,6 +1153,25 @@ config SCHED_CASS
  	  their lowest P-state necessary to satisfy the overall load at any
  	  given moment.
  
@@ -51,7 +51,7 @@ index 2ebd7ea..f02d1ac 100644
  	bool "Automatic process group scheduling"
  	select CGROUPS
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 0e00afb..7423eec 100644
+index 0e00afb4e4c982b5f0d15e61a355b4c760e214f3..7423eec67c9ff7ef8522265d7969b43cbb334867 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -3203,6 +3203,158 @@ int wake_up_state(struct task_struct *p, unsigned int state)
@@ -249,7 +249,7 @@ index 0e00afb..7423eec 100644
  	wait_bit_init();
  
 diff --git a/kernel/sched/debug.c b/kernel/sched/debug.c
-index 3937267..396de7f 100644
+index 393726727b2dca36cd49e74d7c383d7236c7b92e..396de7f0defb4705dfbdb6b8d57730529913627f 100644
 --- a/kernel/sched/debug.c
 +++ b/kernel/sched/debug.c
 @@ -429,6 +429,9 @@ print_task(struct seq_file *m, struct rq *rq, struct task_struct *p)
@@ -263,7 +263,7 @@ index 3937267..396de7f 100644
  	SEQ_printf(m, " %d %d", task_node(p), task_numa_group_id(p));
  #endif
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index d8c539d..1dcbee6 100644
+index d8c539db92a75c69dbc6ec319dff2913726a9a05..94065e66ac318893463134e5a860d0c23d70b9f6 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -87,10 +87,16 @@ walt_dec_cfs_rq_stats(struct cfs_rq *cfs_rq, struct task_struct *p) {}
@@ -274,13 +274,12 @@ index d8c539d..1dcbee6 100644
 + * (BORE default: 24ms constant, units: nanoseconds)
 + * (CFS  default: 6ms * (1 + ilog(ncpus)), units: nanoseconds)
   */
--unsigned int sysctl_sched_latency			= 5000000ULL;
--unsigned int normalized_sysctl_sched_latency		= 5000000ULL;
 +#ifdef CONFIG_SCHED_BORE
 +unsigned int sysctl_sched_latency			= 24000000ULL;
 +unsigned int normalized_sysctl_sched_latency			= 24000000ULL;
 +#else
-+unsigned int sysctl_sched_latency			= 5000000ULL;
+ unsigned int sysctl_sched_latency			= 5000000ULL;
+-unsigned int normalized_sysctl_sched_latency		= 5000000ULL;
 +unsigned int normalized_sysctl_sched_latency			= 5000000ULL;
 +#endif
  
@@ -308,13 +307,12 @@ index d8c539d..1dcbee6 100644
 + * (CFS  default: 0.75 msec * (1 + ilog(ncpus)), units: nanoseconds)
   */
 -unsigned int sysctl_sched_min_granularity		= 2500000ULL;
--unsigned int normalized_sysctl_sched_min_granularity	= 2500000ULL;
 +#ifdef CONFIG_SCHED_BORE
 +unsigned int sysctl_sched_min_granularity	= 3000000ULL;
 +unsigned int normalized_sysctl_sched_min_granularity	= 3000000ULL;
 +#else
 +unsigned int sysctl_sched_min_granularity	= 2500000ULL;
-+unsigned int normalized_sysctl_sched_min_granularity	= 2500000ULL;
+ unsigned int normalized_sysctl_sched_min_granularity	= 2500000ULL;
 +#endif
  
  /*
@@ -328,13 +326,12 @@ index d8c539d..1dcbee6 100644
 + * (CFS  default: 1 msec * (1 + ilog(ncpus)), units: nanoseconds)
   */
 -unsigned int sysctl_sched_wakeup_granularity		= 5000000UL;
--unsigned int normalized_sysctl_sched_wakeup_granularity	= 5000000UL;
 +#ifdef CONFIG_SCHED_BORE
 +unsigned int sysctl_sched_wakeup_granularity	= 4000000UL;
 +unsigned int normalized_sysctl_sched_wakeup_granularity	= 4000000UL;
 +#else
 +unsigned int sysctl_sched_wakeup_granularity	= 5000000UL;
-+unsigned int normalized_sysctl_sched_wakeup_granularity	= 5000000UL;
+ unsigned int normalized_sysctl_sched_wakeup_granularity	= 5000000UL;
 +#endif
  
  const_debug unsigned int sysctl_sched_migration_cost	= 1000000UL;
@@ -521,10 +518,11 @@ index d8c539d..1dcbee6 100644
  
  	if (sysctl_sched_child_runs_first && curr && entity_before(curr, se)) {
 diff --git a/kernel/sysctl.c b/kernel/sysctl.c
-index 08ca08a..d8212dc 100644
+index 08ca08a24b685b36aca47d6c8dc4e3e1395d0a8c..d8212dc62a25436aaed6c375a1e30c5810e99bc1 100644
 --- a/kernel/sysctl.c
 +++ b/kernel/sysctl.c
-@@ -159,5 +159,18 @@
+@@ -158,6 +158,19 @@ static int minolduid;
+ static int ngroups_max = NGROUPS_MAX;
  static const int cap_last_cap = CAP_LAST_CAP;
  
 +#ifdef CONFIG_SCHED_BORE
