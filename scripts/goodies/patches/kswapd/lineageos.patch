@@ -1,0 +1,147 @@
+From: Sultan Alsawaf <sultan@kerneltoast.com>
+Subject: [PATCH] mm: stop kswapd early when nothing is waiting for it to free pages
+
+Squashed backport of three commits from Sultan Alsawaf's floral kernel
+(4.14, sm8150), as PixelOS already carries them for this device:
+
+  3bc50e58698c mm: Stop kswapd early when nothing's waiting for it to free pages
+  ee2a38df91fc mm: Don't stop kswapd on a per-node basis when there are no waiters
+  8da1e2f4a798 mm: Increment kswapd_waiters for throttled direct reclaimers
+
+Allocations that wake kswapd from the slow path, and direct reclaimers
+throttled in throttle_direct_reclaim(), count themselves in a global
+kswapd_waiters; balance_pgdat() returns after its current pass once that
+count is zero. kswapd() still calls it again until the node is balanced at
+the high watermark, so the change is that kswapd restarts every pass at
+the lowest scan priority instead of escalating while nobody is waiting:
+gentler scanning when no allocation is stalled. Since kswapd_failures
+counts balance_pgdat() calls, a node with no reclaim progress is given up
+on sooner, which can leave more of the work to direct reclaim.
+
+---
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -167,6 +167,7 @@
+ extern void post_alloc_hook(struct page *page, unsigned int order,
+ 					gfp_t gfp_flags);
+ extern int user_min_free_kbytes;
++extern atomic_long_t kswapd_waiters;
+ 
+ #if defined CONFIG_COMPACTION || defined CONFIG_CMA
+ 
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -76,6 +76,8 @@
+ #include <asm/div64.h>
+ #include "internal.h"
+ 
++atomic_long_t kswapd_waiters = ATOMIC_LONG_INIT(0);
++
+ /* prevent >1 _updater_ of zone percpu pageset ->high and ->batch fields */
+ static DEFINE_MUTEX(pcp_batch_high_lock);
+ #define MIN_PERCPU_PAGELIST_FRACTION	(8)
+@@ -4105,6 +4107,7 @@
+ 	unsigned int cpuset_mems_cookie;
+ 	unsigned int zonelist_iter_cookie;
+ 	int reserve_flags;
++	bool woke_kswapd = false;
+ 
+ 	/*
+ 	 * We also sanity check to catch abuse of atomic reserves being used by
+@@ -4139,8 +4142,13 @@
+ 	if (!ac->preferred_zoneref->zone)
+ 		goto nopage;
+ 
+-	if (gfp_mask & __GFP_KSWAPD_RECLAIM)
++	if (gfp_mask & __GFP_KSWAPD_RECLAIM) {
++		if (!woke_kswapd) {
++			atomic_long_inc(&kswapd_waiters);
++			woke_kswapd = true;
++		}
+ 		wake_all_kswapds(order, ac);
++	}
+ 
+ 	/*
+ 	 * The adjusted alloc_flags might result in immediate success, so try
+@@ -4347,9 +4355,12 @@
+ 		goto retry;
+ 	}
+ fail:
+-	warn_alloc(gfp_mask, ac->nodemask,
+-			"page allocation failure: order:%u", order);
+ got_pg:
++	if (woke_kswapd)
++		atomic_long_dec(&kswapd_waiters);
++	if (!page)
++		warn_alloc(gfp_mask, ac->nodemask,
++				"page allocation failure: order:%u", order);
+ 	return page;
+ }
+ 
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -5801,7 +5801,7 @@
+ 	return 0;
+ }
+ 
+-static bool allow_direct_reclaim(pg_data_t *pgdat)
++static bool allow_direct_reclaim(pg_data_t *pgdat, bool using_kswapd)
+ {
+ 	struct zone *zone;
+ 	unsigned long pfmemalloc_reserve = 0;
+@@ -5830,6 +5830,10 @@
+ 
+ 	wmark_ok = free_pages > pfmemalloc_reserve / 2;
+ 
++	/* The throttled direct reclaimer is now a kswapd waiter */
++	if (unlikely(!using_kswapd && !wmark_ok))
++		atomic_long_inc(&kswapd_waiters);
++
+ 	/* kswapd must be awake if processes are being throttled */
+ 	if (!wmark_ok && waitqueue_active(&pgdat->kswapd_wait)) {
+ 		if (READ_ONCE(pgdat->kswapd_classzone_idx) > ZONE_NORMAL)
+@@ -5895,7 +5899,7 @@
+ 
+ 		/* Throttle based on the first usable node */
+ 		pgdat = zone->zone_pgdat;
+-		if (allow_direct_reclaim(pgdat))
++		if (allow_direct_reclaim(pgdat, gfp_mask & __GFP_KSWAPD_RECLAIM))
+ 			goto out;
+ 		break;
+ 	}
+@@ -5917,16 +5921,18 @@
+ 	 */
+ 	if (!(gfp_mask & __GFP_FS)) {
+ 		wait_event_interruptible_timeout(pgdat->pfmemalloc_wait,
+-			allow_direct_reclaim(pgdat), HZ);
++			allow_direct_reclaim(pgdat, true), HZ);
+ 
+ 		goto check_pending;
+ 	}
+ 
+ 	/* Throttle until kswapd wakes the process */
+ 	wait_event_killable(zone->zone_pgdat->pfmemalloc_wait,
+-		allow_direct_reclaim(pgdat));
++		allow_direct_reclaim(pgdat, true));
+ 
+ check_pending:
++	if (unlikely(!(gfp_mask & __GFP_KSWAPD_RECLAIM)))
++		atomic_long_dec(&kswapd_waiters);
+ 	if (fatal_signal_pending(current))
+ 		return true;
+ 
+@@ -6306,11 +6312,12 @@
+ 		 * able to safely make forward progress. Wake them
+ 		 */
+ 		if (waitqueue_active(&pgdat->pfmemalloc_wait) &&
+-				allow_direct_reclaim(pgdat))
++				allow_direct_reclaim(pgdat, true))
+ 			wake_up_all(&pgdat->pfmemalloc_wait);
+ 
+ 		/* Check if kswapd should be suspending */
+-		if (try_to_freeze() || kthread_should_stop())
++		if (try_to_freeze() || kthread_should_stop() ||
++		    !atomic_long_read(&kswapd_waiters))
+ 			break;
+ 
+ 		/*
