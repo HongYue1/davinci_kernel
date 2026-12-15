@@ -1782,27 +1782,16 @@ int LZ4_compress_destSize_extState(void *state, const char *src, char *dst,
 	return r;
 }
 
+/* Kernel API (include/linux/lz4.h before the 1.10 port): the caller passes
+ * a LZ4_MEM_COMPRESS-sized wrkmem, like LZ4_compress_fast/default above.
+ * The upstream stateless variant put a 16 KiB LZ4_stream_t on the stack. */
 int LZ4_compress_destSize(const char *src, char *dst, int *srcSizePtr,
-			  int targetDstSize)
+			  int targetDstSize, void *wrkmem)
 {
-#if (LZ4_HEAPMODE)
-	LZ4_stream_t *const ctx = (LZ4_stream_t *)ALLOC(sizeof(
-		LZ4_stream_t)); /* malloc-calloc always properly aligned */
-	if (ctx == NULL)
-		return 0;
-#else
-	LZ4_stream_t ctxBody;
-	LZ4_stream_t *const ctx = &ctxBody;
-#endif
-
-	int result = LZ4_compress_destSize_extState_internal(
-		ctx, src, dst, srcSizePtr, targetDstSize, 1);
-
-#if (LZ4_HEAPMODE)
-	FREEMEM(ctx);
-#endif
-	return result;
+	return LZ4_compress_destSize_extState_internal(
+		(LZ4_stream_t *)wrkmem, src, dst, srcSizePtr, targetDstSize, 1);
 }
+EXPORT_SYMBOL(LZ4_compress_destSize);
 
 /*-******************************
 *  Streaming functions
