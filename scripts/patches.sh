@@ -325,8 +325,10 @@ echo "CONFIG_COMPAT_VDSO=y" >> $MAIN_DEFCONFIG
 # CPU tuning
 echo "-- Applying CPU tuning..."
 # Tune for the 6 in-order A55s (most kernel work runs there); the OoO A76s
-# barely care (llvm-mca). cortex-a55 implies armv8.2-a+crc+crypto.
-sed -i '$ a\KBUILD_CFLAGS += -mcpu=cortex-a55' Makefile
+# barely care (llvm-mca). cortex-a55 implies armv8.2-a+crc+crypto. The explicit
+# -mtune matters on crDroid, whose arch Makefile adds -mtune=cortex-a76: clang
+# takes the tuning from -mtune over -mcpu, and the last -mtune wins.
+sed -i '$ a\KBUILD_CFLAGS += -mcpu=cortex-a55 -mtune=cortex-a55' Makefile
 
 # ThinLTO import limit: the 4.14 Makefile puts -mllvm -import-instr-limit=5 into
 # KBUILD_LDFLAGS, a 4.19+ name that 4.14 never reads, so the LTO link runs with
