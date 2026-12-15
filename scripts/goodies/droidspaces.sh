@@ -155,7 +155,7 @@ ds_patch() {
     DS_PATCH_SEQ=$((DS_PATCH_SEQ + 1))
     ds_patch_snapshot "$file" "$snap"
 
-    if patch -p1 --fuzz="$fuzz" -s -f <"$file" >/dev/null 2>&1; then
+    if patch -p1 --fuzz="$fuzz" -s -f --no-backup-if-mismatch <"$file" >/dev/null 2>&1; then
         ds_patch_clean_rejects "$file"
         rm -rf "$snap"
         ds_log "$label: applied."
@@ -470,7 +470,7 @@ ds_backport_faccessat2() {
 
     snap="$DS_TMP/faccessat2-snap"
     ds_patch_snapshot "$file" "$snap"
-    patch -p1 --fuzz=5 -s -f <"$file" >/dev/null 2>&1
+    patch -p1 --fuzz=5 -s -f --no-backup-if-mismatch <"$file" >/dev/null 2>&1
     ds_patch_clean_rejects "$file"
 
     if ! grep -q 'long do_faccessat(int dfd' fs/open.c ||
