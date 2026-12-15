@@ -25,12 +25,16 @@ need_root() {
 	[ -d "$L" ] || die "$L not found (no configfs mass storage function)"
 }
 
-# wait_gadget CONFIG SECONDS: wait until sys.usb.config reads CONFIG and the
-# controller is bound again. sys.usb.state stays empty with the USB gadget HAL,
-# so it is only reported, not waited for.
+# wait_gadget CONFIG SECONDS: wait until the controller has been unbound and
+# bound again with sys.usb.config reading CONFIG. sys.usb.state stays empty
+# with the USB gadget HAL, so it is only reported, not waited for. If the
+# unbind is too quick to see, go on after a few seconds anyway.
 wait_gadget() {
-	sleep 2
-	n=2
+	n=0
+	while [ "$n" -lt 5 ] && [ -n "$(cat "$G/UDC" 2>/dev/null)" ]; do
+		sleep 1
+		n=$((n + 1))
+	done
 	while [ "$n" -lt "$2" ]; do
 		if [ "$(getprop sys.usb.config)" = "$1" ] && [ -n "$(cat "$G/UDC" 2>/dev/null)" ]; then
 			return 0
@@ -62,7 +66,7 @@ eject() {
 
 functions_now() {
 	# 'svc usb getFunctions' lists the framework functions (adb is separate)
-	svc usb getFunctions 2>&1 | tr -d '\r' | tr ',' '\n' | grep -v -e '^adb$' -e '^$' | tr '\n' ',' | sed 's/,$//'
+	svc usb getFunctions 2>&1 | tr -d '\r' | tr ',' '\n' | grep -E '^[a-z_]+$' | grep -v -e '^adb$' -e '^none$' | tr '\n' ',' | sed 's/,$//'
 }
 
 cmd_on() {
