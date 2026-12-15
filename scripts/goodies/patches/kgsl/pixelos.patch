@@ -14,7 +14,7 @@ index 1408092..693ea5b 100644
  		goto error_pwrctrl_close;
  	}
  	disable_irq(device->pwrctrl.interrupt_num);
-+	/* Steer Adreno GPU IRQ onto dedicated Silver CPU3 (isolating CPU0/1/2/3) */
++	/* Pin the Adreno GPU IRQ to CPU3 (silver cluster); not measured yet */
 +	if (cpu_online(3))
 +		irq_set_affinity_hint(device->pwrctrl.interrupt_num, cpumask_of(3));
  

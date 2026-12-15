@@ -57,7 +57,7 @@ fi
 echo "-- Applying schedutil iowait boost cap patch..."
 apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 
-echo "-- Applying kgsl high-prio workqueue and CVE-2021-1905 patch..."
+echo "-- Applying kgsl patch: high-prio workqueue, GPU IRQ on CPU3, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
 echo "-- Applying Boeffla wakelock blocker patch..."
