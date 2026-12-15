@@ -135,7 +135,8 @@ ds_patch() {
         return 0
     fi
 
-    if ! patch -p1 --fuzz="$fuzz" -s -f --dry-run <"$file" >/dev/null 2>&1; then
+    local dry
+    if ! dry=$(patch -p1 --fuzz="$fuzz" -f --dry-run <"$file" 2>&1); then
         ds_patch_clean_rejects "$file"
         if [ "$required" = "true" ]; then
             ds_err "$label: patch does not apply."
@@ -144,6 +145,10 @@ ds_patch() {
         fi
         DS_PATCH_FAILED=$((DS_PATCH_FAILED + 1))
         return 1
+    fi
+
+    if printf '%s\n' "$dry" | grep -q 'with fuzz'; then
+        gh_warn "Droidspaces $label applies with fuzz: $(printf '%s\n' "$dry" | grep 'with fuzz' | tr '\n' ';')"
     fi
 
     snap="$DS_TMP/patch-snap/$DS_PATCH_SEQ"
@@ -330,6 +335,37 @@ ds_backport_file() {
     printf '%s\n' "$file"
 }
 
+# ds_patch_drop_files PATCH OUT FILE...: copy PATCH without the sections for FILE...
+ds_patch_drop_files() {
+    local in="$1" out="$2"
+    shift 2
+    awk -v drop=" $* " '
+        /^diff --git a\// { skip = (index(drop, " " substr($3, 3) " ") > 0) }
+        !skip { print }
+    ' "$in" >"$out"
+}
+
+# Some trees already carry part of a backport: drop those files' hunks, or fuzz
+# lands them elsewhere (a second pidfd_pid() in fork.c broke PixelOS).
+ds_backport_prune() {
+    local rel="$1" file="$2" drop=()
+    case "$rel" in
+        */0001-pidfd-add-P_PIDFD-to-waitid.patch)
+            grep -qE '^struct pid \*pidfd_pid\(const struct file \*file\)' kernel/fork.c kernel/pid.c 2>/dev/null &&
+                drop+=(kernel/fork.c)
+            grep -q 'pidfd_pid(const struct file' include/linux/pid.h 2>/dev/null &&
+                drop+=(include/linux/pid.h)
+            ;;
+    esac
+    if [ ${#drop[@]} -eq 0 ]; then
+        printf '%s\n' "$file"
+        return 0
+    fi
+    ds_patch_drop_files "$file" "$file.pruned" "${drop[@]}"
+    ds_log "${rel##*/}: tree already has pidfd_pid(), dropping hunks for ${drop[*]}." >&2
+    printf '%s\n' "$file.pruned"
+}
+
 ds_backport_patch() {
     local rel="$1" label="$2" feature="${3:-}" file
 
@@ -344,6 +380,18 @@ ds_backport_patch() {
         DS_PATCH_FAILED=$((DS_PATCH_FAILED + 1))
         return 1
     }
+    case "$rel" in
+        */0001-pidfd-add-P_PIDFD-to-waitid.patch)
+            # PixelOS carries the 5.x pid API (PIDTYPE_TGID, pidfd_get_pid(fd, flags)):
+            # the 4.14 patch redefines pidfd_get_pid() there and does not build.
+            if grep -qE 'pidfd_get_pid\(unsigned int fd, unsigned int \*flags\)' kernel/pid.c 2>/dev/null; then
+                ds_warn "$label: tree has the newer pidfd API (pidfd_get_pid(fd, flags)), skipping."
+                DS_PATCH_SKIPPED=$((DS_PATCH_SKIPPED + 1))
+                return 0
+            fi
+            ;;
+    esac
+    file=$(ds_backport_prune "$rel" "$file")
     ds_patch "$file" "$label" "false" 2
 }
 
