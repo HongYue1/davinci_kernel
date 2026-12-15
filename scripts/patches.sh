@@ -20,6 +20,19 @@ fi
 echo "-- Applying KPATCH patches..."
 apply_patches "$KPATCH_PATCH"
 
+# Small hot-path speedups: backports of Sultan Alsawaf's sync_file, ashmem,
+# mbcache and kernfs patches, which PixelOS and crDroid already carry for this
+# device; trees that already have one skip it.
+echo "-- Applying sync_file, ashmem, mbcache and kernfs speedups..."
+apply_patches "scripts/goodies/patches/fs-speedups/sync_file.patch" \
+              "scripts/goodies/patches/fs-speedups/ashmem.patch" \
+              "scripts/goodies/patches/fs-speedups/mbcache.patch"
+case "$ROM_IMPORT" in
+    pixelos) ;; # has its own 4 KiB variant of the kernfs change
+    crdroid) apply_patches "scripts/goodies/patches/fs-speedups/kernfs-crdroid.patch" ;;
+    *)       apply_patches "scripts/goodies/patches/fs-speedups/kernfs.patch" ;;
+esac
+
 # BBR3 congestion control for 4.14
 echo "-- Applying BBR3 patch..."
 BBR3_DIR="scripts/goodies/patches/bbr3"
