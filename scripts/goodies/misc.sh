@@ -91,6 +91,16 @@ EOF
 fi
 echo "CONFIG_ZRAM_SIZE_OVERRIDE=3" >> $MAIN_DEFCONFIG
 
+# Swap readahead off (page-cluster 0): with zram every extra page read
+# ahead is a decompression nobody asked for. The LOS/crDroid MGLRU patches
+# already set it; PixelOS/DerpFest (own MGLRU) keep 2/3 from swap_setup().
+echo "-- Setting swap page_cluster to 0..."
+sed -i -E 's/^([[:space:]]+)page_cluster = [1-9];/\1page_cluster = 0;/' mm/swap.c
+if grep -qE 'page_cluster = [1-9]' mm/swap.c || ! grep -q 'page_cluster = 0;' mm/swap.c; then
+    echo "Fatal: Failed to set page_cluster in mm/swap.c"
+    exit 1
+fi
+
 # Swappiness: left to the ROM. Its init writes vm.swappiness after boot
 # (LineageOS sm6150-common init.target.rc: 60), so a kernel default here
 # never survives boot, and 30 would fight MGLRU's own default of 100.
