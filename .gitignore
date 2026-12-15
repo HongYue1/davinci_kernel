@@ -58,3 +58,4 @@
 /scripts/patches/a52sxq-lineage612-erofs.sh
 /scripts/patches/a52sxq-lineage612.sh
 work/
+tools/torch-tile/*.keystore
