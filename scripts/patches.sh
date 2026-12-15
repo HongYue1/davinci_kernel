@@ -70,6 +70,9 @@ fi
 echo "-- Applying Boeffla wakelock blocker patch..."
 apply_patches "scripts/goodies/patches/boeffla/boeffla.patch"
 
+echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
+apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
