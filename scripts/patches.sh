@@ -108,6 +108,9 @@ echo "CONFIG_TCP_CONG_WESTWOOD=n" >> $MAIN_DEFCONFIG
 # Checkpoint/restore
 echo "CONFIG_CHECKPOINT_RESTORE=y" >> $MAIN_DEFCONFIG
 
+# ARMv8.1 LSE atomics (A76 + A55 both have them; LL/SC fallback patched out at boot)
+echo "CONFIG_ARM64_LSE_ATOMICS=y" >> $MAIN_DEFCONFIG
+
 # CPU tuning
 echo "-- Applying CPU tuning..."
 sed -i '$ a\KBUILD_CFLAGS += -mcpu=cortex-a76+crc+crypto -mtune=cortex-a76 -march=armv8.2-a+crc+crypto' Makefile
