@@ -365,6 +365,12 @@ fi
 # backports, which touch cam_sensor_core.c.
 echo "-- Applying camera ioctl error-path fixes..."
 apply_patches "scripts/goodies/patches/camera/ioctl-errors.patch"
+# vidc: PixelOS halves the secure decoder input buffer at every resolution; keep
+# the full size below 720p as CLO 22c10f1762c2 does (the other trees have it)
+if [ "$ROM_IMPORT" = "pixelos" ]; then
+    echo "-- Applying vidc secure input buffer size fix..."
+    apply_patches "scripts/goodies/patches/vidc/secure-bufsize-pixelos.patch"
+fi
 
 # Casefolded dcache lookups: exact byte match before the UTF-8 casefold compare
 echo "-- Applying casefold exact-match fast path..."
