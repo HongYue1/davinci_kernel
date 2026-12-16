@@ -298,6 +298,16 @@ else
     apply_patches "scripts/goodies/patches/fs/casefold-exact-match.patch"
 fi
 
+# rmnet: changelink took the real device from the optional IFLA_LINK (NULL
+# dereference, or another port's endpoint table) and allowed duplicate mux ids;
+# the coalesced IPv6 header length error was stored in a u16 (crDroid has that).
+echo "-- Applying rmnet changelink/coalescing fixes..."
+if [ "$ROM_IMPORT" = "crdroid" ]; then
+    apply_patches "scripts/goodies/patches/rmnet/changelink-crdroid.patch"
+else
+    apply_patches "scripts/goodies/patches/rmnet/changelink-coal.patch"
+fi
+
 echo "-- Applying adsprpc map lifetime fixes..."
 if [ "$ROM_IMPORT" = "pixelos" ]; then
     apply_patches "scripts/goodies/patches/adsprpc/pixelos.patch"

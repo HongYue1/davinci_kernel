@@ -1,0 +1,85 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] net: rmnet: harden changelink and the coalesced IPv6 header parse
+
+- rmnet_changelink() looked the real device up from tb[IFLA_LINK], which
+  is optional for a change request (NULL dereference in nla_get_u32()) and,
+  when given, may name another rmnet real device, whose endpoint table
+  then got this vnd's endpoint moved into it. Use the vnd's own
+  priv->real_dev, as mainline does (1eb1f43a6e37), and refuse a mux id
+  that another endpoint already uses (mainline 1dc49e9d164c).
+
+- rmnet_frag_segment_coal_data() stored the int result of
+  rmnet_frag_ipv6_skip_exthdr() in the u16 coal_desc->ip_len, so the
+  "< 0" error check never fired and a malformed IPv6 header became a
+  ~64 KiB header length used to find the transport header. Check the int
+  before storing it.
+
+---
+diff --git a/drivers/net/ethernet/qualcomm/rmnet/rmnet_config.c b/drivers/net/ethernet/qualcomm/rmnet/rmnet_config.c
+index 99d662399..57897ff62 100644
+--- a/drivers/net/ethernet/qualcomm/rmnet/rmnet_config.c
++++ b/drivers/net/ethernet/qualcomm/rmnet/rmnet_config.c
+@@ -384,16 +384,20 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
+ 	struct rmnet_port *port;
+ 	u16 mux_id;
+ 
+-	real_dev = __dev_get_by_index(dev_net(dev),
+-				      nla_get_u32(tb[IFLA_LINK]));
+-
+-	if (!real_dev || !dev || !rmnet_is_real_dev_registered(real_dev))
++	/* The vnd stays on its own real device: IFLA_LINK is optional here
++	 * and must not pick another port's endpoint table.
++	 */
++	real_dev = priv->real_dev;
++	if (!real_dev || !rmnet_is_real_dev_registered(real_dev))
+ 		return -ENODEV;
+ 
+ 	port = rmnet_get_port_rtnl(real_dev);
+ 
+ 	if (data[IFLA_RMNET_MUX_ID]) {
+ 		mux_id = nla_get_u16(data[IFLA_RMNET_MUX_ID]);
++		if (mux_id != priv->mux_id && rmnet_get_endpoint(port, mux_id))
++			return -EINVAL;
++
+ 		ep = rmnet_get_endpoint(port, priv->mux_id);
+ 		if (!ep)
+ 			return -ENODEV;
+diff --git a/drivers/net/ethernet/qualcomm/rmnet/rmnet_descriptor.c b/drivers/net/ethernet/qualcomm/rmnet/rmnet_descriptor.c
+index 2e658278f..c4ddca0bd 100644
+--- a/drivers/net/ethernet/qualcomm/rmnet/rmnet_descriptor.c
++++ b/drivers/net/ethernet/qualcomm/rmnet/rmnet_descriptor.c
+@@ -783,24 +783,28 @@ rmnet_frag_segment_coal_data(struct rmnet_frag_descriptor *coal_desc,
+ 			gro = false;
+ 	} else if (iph->version == 6) {
+ 		struct ipv6hdr *ip6h = (struct ipv6hdr *)iph;
++		int ip_len;
+ 		__be16 frag_off;
+ 		u8 protocol = ip6h->nexthdr;
+ 
+ 		coal_desc->ip_proto = 6;
+-		coal_desc->ip_len = rmnet_frag_ipv6_skip_exthdr(coal_desc,
+-								sizeof(*ip6h),
+-								&protocol,
+-								&frag_off);
++		ip_len = rmnet_frag_ipv6_skip_exthdr(coal_desc,
++						     sizeof(*ip6h),
++						     &protocol,
++						     &frag_off);
+ 		coal_desc->trans_proto = protocol;
+ 
+ 		/* If we run into a problem, or this has a fragment header
+ 		 * (which should technically not be possible, if the HW
+ 		 * works as intended...), bail.
+ 		 */
+-		if (coal_desc->ip_len < 0 || frag_off) {
++		if (ip_len < 0 || frag_off) {
+ 			priv->stats.coal.coal_ip_invalid++;
+ 			return;
+-		} else if (coal_desc->ip_len > sizeof(*ip6h)) {
++		}
++
++		coal_desc->ip_len = (u16)ip_len;
++		if (coal_desc->ip_len > sizeof(*ip6h)) {
+ 			/* Don't allow coalescing of any packets with IPv6
+ 			 * extension headers.
+ 			 */
