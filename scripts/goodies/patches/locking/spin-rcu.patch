@@ -1,0 +1,102 @@
+locking: don't hold the RCU read lock for the whole optimistic spin
+
+From Sultan Alsawaf's floral kernel (69e5112ba15b, cc19402544bb). mutex_spin_on_owner() and rwsem_spin_on_owner() kept rcu_read_lock() for as long as the owner ran. With CONFIG_PREEMPT_RCU the tick cannot report a quiescent state for a CPU inside a read-side section, so every spinner stretched the current grace period, and synchronize_rcu() callers waited longer (no rcupdate.rcu_expedited on this device). The lock is now taken only around the owner->on_cpu read, which is the only access that needs it. Unlike floral, a NULL rwsem owner at entry still returns true and keeps the caller spinning, as before.
+
+---
+diff --git a/kernel/locking/mutex.c b/kernel/locking/mutex.c
+--- a/kernel/locking/mutex.c
++++ b/kernel/locking/mutex.c
+@@ -426,21 +426,31 @@ bool mutex_spin_on_owner(struct mutex *lock, struct task_struct *owner,
+ {
+ 	bool ret = true;
+ 
+-	rcu_read_lock();
+-	while (__mutex_owner(lock) == owner) {
++	for (;;) {
++		unsigned int cpu;
++		bool same_owner;
++
+ 		/*
+-		 * Ensure we emit the owner->on_cpu, dereference _after_
+-		 * checking lock->owner still matches owner. If that fails,
++		 * Ensure lock->owner still matches owner. If that fails,
+ 		 * owner might point to freed memory. If it still matches,
+ 		 * the rcu_read_lock() ensures the memory stays valid.
+ 		 */
+-		barrier();
++		rcu_read_lock();
++		same_owner = __mutex_owner(lock) == owner;
++		if (same_owner) {
++			ret = owner->on_cpu;
++			if (ret)
++				cpu = task_cpu(owner);
++		}
++		rcu_read_unlock();
++
++		if (!ret || !same_owner)
++			break;
+ 
+ 		/*
+ 		 * Use vcpu_is_preempted to detect lock holder preemption issue.
+ 		 */
+-		if (!owner->on_cpu || need_resched() ||
+-				vcpu_is_preempted(task_cpu(owner))) {
++		if (need_resched() || vcpu_is_preempted(cpu)) {
+ 			ret = false;
+ 			break;
+ 		}
+@@ -452,7 +462,6 @@ bool mutex_spin_on_owner(struct mutex *lock, struct task_struct *owner,
+ 
+ 		cpu_relax();
+ 	}
+-	rcu_read_unlock();
+ 
+ 	return ret;
+ }
+diff --git a/kernel/locking/rwsem-xadd.c b/kernel/locking/rwsem-xadd.c
+--- a/kernel/locking/rwsem-xadd.c
++++ b/kernel/locking/rwsem-xadd.c
+@@ -403,29 +403,33 @@ static noinline bool rwsem_spin_on_owner(struct rw_semaphore *sem)
+ 	if (!is_rwsem_owner_spinnable(owner))
+ 		return false;
+ 
+-	rcu_read_lock();
+-	while (owner && (READ_ONCE(sem->owner) == owner)) {
++	while (owner) {
++		bool on_cpu, same_owner;
++
+ 		/*
+-		 * Ensure we emit the owner->on_cpu, dereference _after_
+-		 * checking sem->owner still matches owner, if that fails,
++		 * Ensure sem->owner still matches owner. If that fails,
+ 		 * owner might point to free()d memory, if it still matches,
+ 		 * the rcu_read_lock() ensures the memory stays valid.
+ 		 */
+-		barrier();
++		rcu_read_lock();
++		same_owner = READ_ONCE(sem->owner) == owner;
++		if (same_owner)
++			on_cpu = owner->on_cpu &&
++				 !vcpu_is_preempted(task_cpu(owner));
++		rcu_read_unlock();
++
++		if (!same_owner)
++			break;
+ 
+ 		/*
+ 		 * abort spinning when need_resched or owner is not running or
+ 		 * owner's cpu is preempted.
+ 		 */
+-		if (!owner->on_cpu || need_resched() ||
+-				vcpu_is_preempted(task_cpu(owner))) {
+-			rcu_read_unlock();
++		if (!on_cpu || need_resched())
+ 			return false;
+-		}
+ 
+ 		cpu_relax();
+ 	}
+-	rcu_read_unlock();
+ 
+ 	/*
+ 	 * If there is a new owner or the owner is not set, we continue
