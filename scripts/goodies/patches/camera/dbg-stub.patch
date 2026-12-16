@@ -1,0 +1,31 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] msm: camera: compile out CAM_DBG
+
+CAM_DBG() is an out-of-line call to cam_debug_log() with every argument
+evaluated, and cam_debug_log() only then tests debug_mdl (0 unless root
+writes /sys/module/cam_debug_util/parameters/debug_mdl). The camera
+driver has 2045 such calls, many per frame: 33 in the IFE/CSID IRQ
+controller alone (several per register per priority in the hard IRQ),
+120 in the request manager, 132 in the ISP context, 222 in the IFE
+hardware manager.
+
+Turn CAM_DBG into no_printk(): the format string and arguments stay
+type-checked, no code is emitted. Errors, warnings and info messages are
+unchanged. Same idea as Sultan Alsawaf's floral 014e55f2d019 ("msm:
+camera: Stub out the camera_debug_util API and compile it out"), which
+crDroid ships; that one also drops errors and warnings, this one keeps
+them.
+
+---
+diff --git a/drivers/media/platform/msm/camera/cam_utils/cam_debug_util.h b/drivers/media/platform/msm/camera/cam_utils/cam_debug_util.h
+--- a/drivers/media/platform/msm/camera/cam_utils/cam_debug_util.h
++++ b/drivers/media/platform/msm/camera/cam_utils/cam_debug_util.h
+@@ -154,7 +154,7 @@ const char *cam_get_module_name(unsigned int module_id);
+  * @args     :  Arguments which needs to be print in log
+  */
+ #define CAM_DBG(__module, fmt, args...)                            \
+-	cam_debug_log(__module, __func__, __LINE__, fmt, ##args)
++	no_printk(fmt, ##args)
+ 
+ /*
+  * CAM_ERR_RATE_LIMIT
