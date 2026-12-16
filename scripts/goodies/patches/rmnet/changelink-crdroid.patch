@@ -1,0 +1,41 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] net: rmnet: harden changelink and the coalesced IPv6 header parse
+
+- rmnet_changelink() looked the real device up from tb[IFLA_LINK], which
+  is optional for a change request (NULL dereference in nla_get_u32()) and,
+  when given, may name another rmnet real device, whose endpoint table
+  then got this vnd's endpoint moved into it. Use the vnd's own
+  priv->real_dev, as mainline does (1eb1f43a6e37), and refuse a mux id
+  that another endpoint already uses (mainline 1dc49e9d164c).
+
+crDroid already checks the coalesced IPv6 header length.
+
+---
+diff --git a/drivers/net/ethernet/qualcomm/rmnet/rmnet_config.c b/drivers/net/ethernet/qualcomm/rmnet/rmnet_config.c
+index 47b668754..9da32688f 100644
+--- a/drivers/net/ethernet/qualcomm/rmnet/rmnet_config.c
++++ b/drivers/net/ethernet/qualcomm/rmnet/rmnet_config.c
+@@ -394,9 +394,10 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
+ 	if (!dev)
+ 		return -ENODEV;
+ 
+-	real_dev = __dev_get_by_index(dev_net(dev),
+-				      nla_get_u32(tb[IFLA_LINK]));
+-
++	/* The vnd stays on its own real device: IFLA_LINK is optional here
++	 * and must not pick another port's endpoint table.
++	 */
++	real_dev = priv->real_dev;
+ 	if (!real_dev || !rmnet_is_real_dev_registered(real_dev))
+ 		return -ENODEV;
+ 
+@@ -404,6 +405,9 @@ static int rmnet_changelink(struct net_device *dev, struct nlattr *tb[],
+ 
+ 	if (data[IFLA_RMNET_MUX_ID]) {
+ 		mux_id = nla_get_u16(data[IFLA_RMNET_MUX_ID]);
++		if (mux_id != priv->mux_id && rmnet_get_endpoint(port, mux_id))
++			return -EINVAL;
++
+ 		ep = rmnet_get_endpoint(port, priv->mux_id);
+ 		if (!ep)
+ 			return -ENODEV;
