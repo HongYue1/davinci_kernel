@@ -1,0 +1,17 @@
+baseband_guard: log the untrusted-process marking at debug level
+
+The line is printed for every exec from a root (su/ksu/magisk) domain, i.e.
+once per su call; keep it as pr_debug. Denials are still logged.
+
+---
+--- a/Baseband-guard/tracing/tracing.c
++++ b/Baseband-guard/tracing/tracing.c
+@@ -91,7 +91,7 @@
+ 		new_selinux_tsec->sid == magisk_sid || new_selinux_tsec->osid == magisk_sid
+ 	)) {
+ 		new_bbg_tsec->is_untrusted_process = 1;
+-		pr_info("baseband_guard: pid %d has been marked as untrusted process due to its selinux domain\n",
++		pr_debug("baseband_guard: pid %d has been marked as untrusted process due to its selinux domain\n",
+ 			current->pid);
+ 	}
+ 
