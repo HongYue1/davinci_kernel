@@ -1,0 +1,27 @@
+diff --git a/drivers/media/platform/msm/sde/rotator/sde_rotator_base.c b/drivers/media/platform/msm/sde/rotator/sde_rotator_base.c
+index af6338d6f..4ff501527 100644
+--- a/drivers/media/platform/msm/sde/rotator/sde_rotator_base.c
++++ b/drivers/media/platform/msm/sde/rotator/sde_rotator_base.c
+@@ -802,13 +802,15 @@ static int sde_mdp_parse_dt_misc(struct platform_device *pdev,
+ 
+ 	sde_mdp_parse_inline_rot_lut_setting(pdev, mdata);
+ 
+-	rc = of_property_read_u32(pdev->dev.of_node,
+-		"qcom,mdss-rot-qos-cpu-mask", &data);
+-	mdata->rot_pm_qos_cpu_mask = (!rc ? data : 0);
+-
+-	rc = of_property_read_u32(pdev->dev.of_node,
+-		 "qcom,mdss-rot-qos-cpu-dma-latency", &data);
+-	mdata->rot_pm_qos_cpu_dma_latency = (!rc ? data : 0);
++	/*
++	 * Ignore qcom,mdss-rot-qos-cpu-mask/-dma-latency: the CPU_DMA_LATENCY
++	 * vote (75 us on CPU0-3 on sdmmagpie) held for every open rotator
++	 * session keeps those CPUs out of their power-collapse states while
++	 * anything rotated is shown. With a zero mask the pm_qos helpers return
++	 * early.
++	 */
++	mdata->rot_pm_qos_cpu_mask = 0;
++	mdata->rot_pm_qos_cpu_dma_latency = 0;
+ 
+ 	mdata->mdp_base = mdata->sde_io.base + SDE_MDP_OFFSET;
+ 
