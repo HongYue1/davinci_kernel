@@ -543,6 +543,8 @@ fi
 echo "CONFIG_EROFS_FS_PCPU_KTHREAD=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_EROFS_FS_PCPU_KTHREAD_HIPRI=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KALLSYMS_ALL=y" >> $MAIN_DEFCONFIG
+# f2fs compression (+ LZ4 below): PixelOS mounts /data with it, so it is
+# REQUIRED in config-expect.txt; do not drop it as unused on the other ROMs.
 echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $MAIN_DEFCONFIG
 # ARMv8 CRC32/PMULL crc32 + crc32c: f2fs and ext4 metadata checksums go through
 # the crypto API, generic table code otherwise
