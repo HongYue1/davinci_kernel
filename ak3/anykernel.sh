@@ -31,22 +31,42 @@ PATCH_VBMETA_FLAG=auto;
 # ROM the zip was built for (CI writes it: lineageos|pixelos|derpfest|crdroid).
 NEBULA_ROM=@NEBULA_ROM@;
 
-# Kernels are built per ROM tree; a zip for another ROM may not boot. Warn only:
-# the props that tell ROMs apart are not stable enough to refuse on.
-# In recovery, getprop answers for the recovery, so read the ROM's build.prop
-# (AK3 has /system mounted for its version check) and fall back to getprop.
-nebula_romcheck() {
-  local fp;
-  fp=$(grep -hE '^ro\.(build\.(fingerprint|display\.id|flavor)|system\.build\.fingerprint|lineage\.version|modversion)=' \
-         /system/build.prop /system/system/build.prop /system_root/system/build.prop 2>/dev/null | cut -d= -f2- | tr '\n' ' ');
-  [ "$fp" ] || fp="$(getprop ro.build.fingerprint) $(getprop ro.build.display.id) $(getprop ro.lineage.version) $(getprop ro.modversion)";
-  fp=$(echo "$fp" | tr '[:upper:]' '[:lower:]');
-  case $NEBULA_ROM in
-    lineageos) contains "$fp" lineage || ui_print " " "Warning: this zip is for LineageOS; ROM looks different:" "$fp" " ";;
-    pixelos)   contains "$fp" pixelos || ui_print " " "Warning: this zip is for PixelOS; ROM looks different:" "$fp" " ";;
-    derpfest)  contains "$fp" derp || ui_print " " "Warning: this zip is for DerpFest; ROM looks different:" "$fp" " ";;
-    crdroid)   contains "$fp" crdroid || ui_print " " "Warning: this zip is for crDroid; ROM looks different:" "$fp" " ";;
+# Kernels are built per ROM tree; a zip for another ROM may not boot. Warn only.
+# DerpFest and crDroid build the lineage_davinci product, so the build flavor
+# and fingerprint say "lineage" on three of the four ROMs, and PixelOS's says
+# "aosp"; each ROM's own version props tell them apart (ro.crdroid.*,
+# ro.derpfest.*, ro.custom.version=PixelOS_*, ro.lineage.version), and most
+# of them live in /product/etc/build.prop. In recovery, getprop answers for
+# the recovery, so read the ROM's build.prop files (AK3 has /system and
+# /product mounted for its checks) and fall back to getprop in Android.
+nebula_romname() {
+  case $1 in
+    lineageos) echo LineageOS;; pixelos) echo PixelOS;; derpfest) echo DerpFest;; crdroid) echo crDroid;;
   esac;
+}
+nebula_romcheck() {
+  local props rom name romname;
+  props=$(cat /system/build.prop /system/system/build.prop /system_root/system/build.prop \
+            /product/etc/build.prop /system/product/etc/build.prop /system_root/system/product/etc/build.prop \
+            2>/dev/null | grep -E '^(ro\.(crdroid|derpfest|lineage|custom)\.|net\.pixelos\.)');
+  [ "$props" ] || props=$(getprop 2>/dev/null | grep -E '^\[(ro\.(crdroid|derpfest|lineage|custom)\.|net\.pixelos\.)' \
+                            | sed 's/^\[\([^]]*\)\]: \[\(.*\)\]$/\1=\2/');
+  case "$props" in
+    *ro.crdroid.*) rom=crdroid;;
+    *ro.derpfest.*) rom=derpfest;;
+    *ro.custom.version=PixelOS*|*net.pixelos.*) rom=pixelos;;
+    *ro.lineage.version=*) rom=lineageos;;
+  esac;
+  name=$(nebula_romname $NEBULA_ROM);
+  romname=$(nebula_romname "$rom");
+  if [ ! "$rom" ]; then
+    ui_print " " "Note: could not tell which ROM is installed; this zip is for $name." " ";
+  elif [ "$rom" != "$NEBULA_ROM" ]; then
+    ui_print " " "Warning: this zip is for $name, but the installed ROM looks like $romname." \
+      "Kernels are built per ROM tree: use the $romname zip if this one does not boot." " ";
+  else
+    ui_print "ROM: $name";
+  fi;
 }
 
 # Keep the boot image we are replacing, so a bad kernel can be undone from
