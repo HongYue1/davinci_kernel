@@ -602,6 +602,10 @@ echo "-- Applying CPU tuning..."
 # -mtune matters on crDroid, whose arch Makefile adds -mtune=cortex-a76: clang
 # takes the tuning from -mtune over -mcpu, and the last -mtune wins.
 sed -i '$ a\KBUILD_CFLAGS += -mcpu=cortex-a55 -mtune=cortex-a55' Makefile
+# Kryo 4xx Gold r13p14 is Cortex-A76 r1p0: erratum 1286807 (a read can still use a
+# translation after TLBI+DSB on break-before-make). CAF lists the part but leaves
+# the option off; upstream enables it by default. Repeats every TLBI once more.
+echo "CONFIG_ARM64_ERRATUM_1286807=y" >> $MAIN_DEFCONFIG
 
 # ThinLTO import limit: the 4.14 Makefile puts -mllvm -import-instr-limit=5 into
 # KBUILD_LDFLAGS, a 4.19+ name that 4.14 never reads, so the LTO link runs with
