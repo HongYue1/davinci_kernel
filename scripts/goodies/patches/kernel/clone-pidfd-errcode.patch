@@ -1,0 +1,25 @@
+From: Christian Brauner <christian@brauner.io>
+Subject: [PATCH] fork: return proper negative error code
+
+Upstream 28dd29c06d0d (v5.3), missing in the PixelOS, DerpFest and crDroid
+trees, which have 6fd2fe494b17 without it.
+
+Make sure to return a proper negative error code from copy_process()
+when anon_inode_getfile() fails with CLONE_PIDFD. Otherwise _do_fork()
+will not detect an error and get_task_pid() will operate on a nonsensical
+pointer (syzbot: general protection fault in get_task_pid).
+
+Signed-off-by: Christian Brauner <christian@brauner.io>
+---
+diff --git a/kernel/fork.c b/kernel/fork.c
+index d0b3cec..b48ebf7 100644
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -1962,6 +1962,7 @@ static __latent_entropy struct task_struct *copy_process(
+ 					      O_RDWR | O_CLOEXEC);
+ 		if (IS_ERR(pidfile)) {
+ 			put_unused_fd(pidfd);
++			retval = PTR_ERR(pidfile);
+ 			goto bad_fork_free_pid;
+ 		}
+ 		get_pid(pid);	/* held by pidfile now */
