@@ -1,0 +1,139 @@
+net: reuseport: backport the upstream fixes for connected UDP groups
+
+The ROM trees carry a backport of the newer SO_REUSEPORT code (BPF
+selection, connected UDP sockets tracked with has_conns) without its
+later fixes. Apply them:
+
+fd2ddef04359 (the hash fallback wraps at the snapshot of num_socks, not
+the live value, so it never reads past the slots it sampled), f2b2c55e5128
+(copy has_conns when the group grows past 128 sockets) and 69421bf98482
+(set has_conns under reuseport_lock instead of from an RCU reader).
+
+---
+diff --git a/include/net/sock_reuseport.h b/include/net/sock_reuseport.h
+index 5a1df5b..d5ca0b2 100644
+--- a/include/net/sock_reuseport.h
++++ b/include/net/sock_reuseport.h
+@@ -34,21 +34,20 @@ extern struct sock *reuseport_select_sock(struct sock *sk,
+ extern int reuseport_attach_prog(struct sock *sk, struct bpf_prog *prog);
+ extern int reuseport_detach_prog(struct sock *sk);
+ 
+-static inline bool reuseport_has_conns(struct sock *sk, bool set)
++static inline bool reuseport_has_conns(struct sock *sk)
+ {
+ 	struct sock_reuseport *reuse;
+ 	bool ret = false;
+ 
+ 	rcu_read_lock();
+ 	reuse = rcu_dereference(sk->sk_reuseport_cb);
+-	if (reuse) {
+-		if (set)
+-			reuse->has_conns = 1;
+-		ret = reuse->has_conns;
+-	}
++	if (reuse && reuse->has_conns)
++		ret = true;
+ 	rcu_read_unlock();
+ 
+ 	return ret;
+ }
+ 
++void reuseport_has_conns_set(struct sock *sk);
++
+ #endif  /* _SOCK_REUSEPORT_H */
+diff --git a/net/core/sock_reuseport.c b/net/core/sock_reuseport.c
+index cda757e..51f6b13 100644
+--- a/net/core/sock_reuseport.c
++++ b/net/core/sock_reuseport.c
+@@ -18,6 +18,22 @@ DEFINE_SPINLOCK(reuseport_lock);
+ 
+ static DEFINE_IDA(reuseport_ida);
+ 
++void reuseport_has_conns_set(struct sock *sk)
++{
++	struct sock_reuseport *reuse;
++
++	if (!rcu_access_pointer(sk->sk_reuseport_cb))
++		return;
++
++	spin_lock_bh(&reuseport_lock);
++	reuse = rcu_dereference_protected(sk->sk_reuseport_cb,
++					  lockdep_is_held(&reuseport_lock));
++	if (likely(reuse))
++		reuse->has_conns = 1;
++	spin_unlock_bh(&reuseport_lock);
++}
++EXPORT_SYMBOL(reuseport_has_conns_set);
++
+ static struct sock_reuseport *__reuseport_alloc(unsigned int max_socks)
+ {
+ 	unsigned int size = sizeof(struct sock_reuseport) +
+@@ -102,6 +118,7 @@ static struct sock_reuseport *reuseport_grow(struct sock_reuseport *reuse)
+ 	more_reuse->prog = reuse->prog;
+ 	more_reuse->reuseport_id = reuse->reuseport_id;
+ 	more_reuse->bind_inany = reuse->bind_inany;
++	more_reuse->has_conns = reuse->has_conns;
+ 
+ 	memcpy(more_reuse->socks, reuse->socks,
+ 	       reuse->num_socks * sizeof(struct sock *));
+@@ -289,7 +306,7 @@ select_by_hash:
+ 			i = j = reciprocal_scale(hash, socks);
+ 			while (reuse->socks[i]->sk_state == TCP_ESTABLISHED) {
+ 				i++;
+-				if (i >= reuse->num_socks)
++				if (i >= socks)
+ 					i = 0;
+ 				if (i == j)
+ 					goto out;
+diff --git a/net/ipv4/datagram.c b/net/ipv4/datagram.c
+index dc8517c..bda0875 100644
+--- a/net/ipv4/datagram.c
++++ b/net/ipv4/datagram.c
+@@ -74,7 +74,7 @@ int __ip4_datagram_connect(struct sock *sk, struct sockaddr *uaddr, int addr_len
+ 	}
+ 	inet->inet_daddr = fl4->daddr;
+ 	inet->inet_dport = usin->sin_port;
+-	reuseport_has_conns(sk, true);
++	reuseport_has_conns_set(sk);
+ 	sk->sk_state = TCP_ESTABLISHED;
+ 	sk_set_txhash(sk);
+ 	inet->inet_id = prandom_u32();
+diff --git a/net/ipv4/udp.c b/net/ipv4/udp.c
+index 02e16c1..1926b82 100644
+--- a/net/ipv4/udp.c
++++ b/net/ipv4/udp.c
+@@ -451,7 +451,7 @@ struct sock *lookup_reuseport(struct net *net, struct sock *sk,
+ 		reuse_sk = reuseport_select_sock(sk, hash, skb,
+ 						 sizeof(struct udphdr));
+ 		/* Fall back to scoring if group has connections */
+-		if (reuseport_has_conns(sk, false))
++		if (reuseport_has_conns(sk))
+ 			return NULL;
+ 	}
+ 	return reuse_sk;
+diff --git a/net/ipv6/datagram.c b/net/ipv6/datagram.c
+index 7e1b69d..6530ec2 100644
+--- a/net/ipv6/datagram.c
++++ b/net/ipv6/datagram.c
+@@ -267,7 +267,7 @@ ipv4_connected:
+ 		goto out;
+ 	}
+ 
+-	reuseport_has_conns(sk, true);
++	reuseport_has_conns_set(sk);
+ 	sk->sk_state = TCP_ESTABLISHED;
+ 	sk_set_txhash(sk);
+ out:
+diff --git a/net/ipv6/udp.c b/net/ipv6/udp.c
+index 7ef0f6b..8f2cae6 100644
+--- a/net/ipv6/udp.c
++++ b/net/ipv6/udp.c
+@@ -197,7 +197,7 @@ static struct sock *udp6_lib_lookup2(struct net *net,
+ 
+ 				result = reuseport_select_sock(sk, hash, skb,
+ 							sizeof(struct udphdr));
+-				if (result && !reuseport_has_conns(sk, false))
++				if (result && !reuseport_has_conns(sk))
+ 					return result;
+ 			}
+ 			result = sk;
