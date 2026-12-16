@@ -1,0 +1,54 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] qdf: without the logging service, print like its console path
+
+With WLAN_LOGGING_SOCK_SVC the console only gets FATAL, ERROR, WARN and
+INFO lines, at alert/err/warn/info level (log_to_console()); the finer
+INFO_HIGH/MED/LOW and DEBUG levels only went to the netlink log pool.
+Without the service qdf_trace_msg_cmn() pr_err()ed every enabled line,
+so turning the service off would flood dmesg at error level. Mirror the
+service's console path instead, and drop the finer levels before they
+are formatted.
+
+---
+diff --git a/drivers/staging/qca-wifi-host-cmn/qdf/linux/src/qdf_trace.c b/drivers/staging/qca-wifi-host-cmn/qdf/linux/src/qdf_trace.c
+--- a/drivers/staging/qca-wifi-host-cmn/qdf/linux/src/qdf_trace.c
++++ b/drivers/staging/qca-wifi-host-cmn/qdf/linux/src/qdf_trace.c
+@@ -3254,6 +3254,16 @@ void qdf_trace_msg_cmn(unsigned int idx,
+ 		return;
+ 	}
+ 
++#ifndef WLAN_LOGGING_SOCK_SVC_ENABLE
++	/*
++	 * Without the logging service only FATAL..INFO go anywhere (the
++	 * console), as with the service's log_to_console(): skip the rest
++	 * before formatting it.
++	 */
++	if (verbose > QDF_TRACE_LEVEL_INFO)
++		return;
++#endif
++
+ 	/*
+ 	 * Print the trace message when the desired verbose level is set in
+ 	 * the desired category for the print control object
+@@ -3289,7 +3299,20 @@ void qdf_trace_msg_cmn(unsigned int idx,
+ 		if (qdf_likely(qdf_log_dump_at_kernel_enable))
+ 			print_to_console(str_buffer);
+ #else
+-		pr_err("%s\n", str_buffer);
++		switch (verbose) {
++		case QDF_TRACE_LEVEL_FATAL:
++			pr_alert("%s\n", str_buffer);
++			break;
++		case QDF_TRACE_LEVEL_ERROR:
++			pr_err("%s\n", str_buffer);
++			break;
++		case QDF_TRACE_LEVEL_WARN:
++			pr_warn("%s\n", str_buffer);
++			break;
++		default:
++			pr_info("%s\n", str_buffer);
++			break;
++		}
+ #endif
+ 	}
+ }
