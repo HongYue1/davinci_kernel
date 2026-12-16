@@ -1,0 +1,33 @@
+input: goodix_gt9886: do not re-report the previous frame after a failed read
+
+goodix_event_handler() kept ts_event->event_type from the previous IRQ and
+ignored goodix_touch_handler()'s result, so when the touch handler failed
+(checksum error, failed multi-touch read, touch count over the panel limit)
+or the IRQ carried a gesture/hotknot event, the caller saw a stale
+EVENT_TOUCH and reported the previous frame's coordinates again. Reset the
+event type per IRQ and pass the touch handler's error up.
+
+---
+diff --git a/drivers/input/touchscreen/goodix_driver_gt9886/goodix_ts_i2c.c b/drivers/input/touchscreen/goodix_driver_gt9886/goodix_ts_i2c.c
+index b64668f46..5e0214379 100755
+--- a/drivers/input/touchscreen/goodix_driver_gt9886/goodix_ts_i2c.c
++++ b/drivers/input/touchscreen/goodix_driver_gt9886/goodix_ts_i2c.c
+@@ -1832,6 +1832,9 @@ static int goodix_event_handler(struct goodix_ts_device *dev,
+ 
+ 	/*memset(pre_buf, 0, sizeof(pre_buf));*/
+ 
++	/* nothing to report unless a handler below fills in an event */
++	ts_event->event_type = EVENT_INVALID;
++
+ 	r = goodix_i2c_read_trans(dev, dev->reg.coor,
+ 			pre_buf, 4 + BYTES_PER_COORD);
+ 	if (unlikely(r < 0))
+@@ -1843,7 +1846,7 @@ static int goodix_event_handler(struct goodix_ts_device *dev,
+ 
+ 	if (likely((event_sta & GOODIX_TOUCH_EVENT) == GOODIX_TOUCH_EVENT)) {
+ 		/*handle touch event*/
+-		goodix_touch_handler(dev,
++		r = goodix_touch_handler(dev,
+ 				ts_event,
+ 				pre_buf,
+ 				4 + BYTES_PER_COORD);
