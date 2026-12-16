@@ -5,7 +5,7 @@ import android.os.Looper;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
-/** Tap: 50 -> 150 -> 300 -> 500 mA -> off. Long-press (BoostActivity): flash boost. */
+/** Tap: 50 -> 150 -> 300 -> 500 mA -> off. Long-press (SliderActivity): current slider + flash burst. */
 public class TorchTileService extends TileService {
     private final Handler main = new Handler(Looper.getMainLooper());
 

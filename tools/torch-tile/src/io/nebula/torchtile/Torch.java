@@ -15,6 +15,8 @@ import java.io.InputStreamReader;
 final class Torch {
     /** Tap order; the entry after the last level is "off". */
     static final int[] LEVELS = {50, 150, 300, 500};
+    /** Slider range; the kernel clamps to led:torch_0 max_brightness (500 on davinci). */
+    static final int MAX_MA = 500;
 
     /** Emergency boost: flash current per LED, pulses, on/cool-down times. */
     static final int BOOST_MA = 1000;      // DT qcom,current-ma of flash_0/1 (max 1500)
@@ -64,6 +66,14 @@ final class Torch {
         return ma;
     }
 
+    /** Slider: torch at ma (clamped by the kernel), 0 = off. Returns the applied mA. */
+    static int setMa(Context c, int ma) {
+        if (ma <= 0) { off(c); return 0; }
+        int got = parse(su(LEDS + torchOn(ma) + "echo $v"));
+        prefs(c).edit().putBoolean(KEY_ON, got > 0).putInt(KEY_MA, got > 0 ? got : ma).apply();
+        return got;
+    }
+
     static void off(Context c) {
         su(LEDS + "w 0 $S; w 0 $T; w 0 $F; echo 0");
         prefs(c).edit().putBoolean(KEY_ON, false).apply();
@@ -89,7 +99,8 @@ final class Torch {
     }
 
     private static String torchOn(int want) {
-        return "w 0 $F; v=$(clamp " + want + " $L/led:torch_0); w $v $T; w 1 $S; ";
+        // qpnp-flash-v2 applies a new torch current only on a switch off->on edge
+        return "w 0 $S; w 0 $F; v=$(clamp " + want + " $L/led:torch_0); w $v $T; w 1 $S; ";
     }
 
     private static int parse(String s) {

@@ -341,8 +341,8 @@ sections below. Small changes are listed too, with their (small) numbers.
 ## Tools
 
 - **Torch strength tile** (`tools/torch-tile`, root): a Quick Settings tile
-  that steps the flashlight through 50/150/300/500 mA; long-press gives a short
-  1 A flash burst.
+  that steps the flashlight through 50/150/300/500 mA; long-press opens a
+  0-500 mA slider with a short 1 A flash burst button.
 - **USB drive mode** (`tools/usb-drive`, root): share a disk or ISO image as
   a USB drive with adb still working; see [USB-DRIVE.md](USB-DRIVE.md).
 
