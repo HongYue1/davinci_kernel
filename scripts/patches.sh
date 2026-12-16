@@ -39,6 +39,15 @@ case "$ROM_IMPORT" in
     *)       apply_patches "scripts/goodies/patches/fs-speedups/kernfs.patch" ;;
 esac
 
+# /proc/<pid>/maps: line headers without seq_printf (Sultan Alsawaf's sm8150
+# kernel); PixelOS has the speed-up but not its fix for the device minor.
+echo "-- Applying /proc/<pid>/maps fast path..."
+if [ "$ROM_IMPORT" = "pixelos" ]; then
+    apply_patches "scripts/goodies/patches/proc/maps-majmin-pixelos.patch"
+else
+    apply_patches "scripts/goodies/patches/proc/maps-fast.patch"
+fi
+
 # BBR3 congestion control for 4.14
 echo "-- Applying BBR3 patch..."
 BBR3_DIR="scripts/goodies/patches/bbr3"
