@@ -207,6 +207,14 @@ if [ "$ROM_IMPORT" = "pixelos" ]; then
     apply_patches scripts/goodies/patches/security/pixelos/*.patch
 fi
 
+# Camera: CAM_DBG is an out-of-line call at each of its 2045 sites (many per
+# frame, 33 in the IFE/CSID IRQ controller) that evaluates its arguments and
+# only then checks a debug mask nobody sets; compile it out (errors stay).
+# crDroid already stubs the whole camera log API (Sultan's floral
+# 014e55f2d019); the patch applies there too and changes nothing.
+echo "-- Applying camera CAM_DBG stub..."
+apply_patches "scripts/goodies/patches/camera/dbg-stub.patch"
+
 # f2fs: stop the discard thread from waking every 50 ms on nearly full storage
 # when nothing is queued (upstream 2d721e608ca4; PixelOS already has it).
 if [ "$ROM_IMPORT" != "pixelos" ]; then
