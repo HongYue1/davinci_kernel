@@ -712,6 +712,13 @@ fi
 # polls once a second while it is more than 15 C below its trips (all 4 ROMs)
 echo "-- Applying relaxed thermal polling..."
 apply_patches "scripts/goodies/patches/thermal/relaxed-poll.patch"
+# thermal: after resume, disabled zones were re-initialised and read too
+# (Google's Pixel 4a kernel; crDroid and PixelOS have it)
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying thermal resume fix for disabled zones..."
+        apply_patches "scripts/goodies/patches/thermal/resume-skip-disabled.patch" ;;
+esac
 # qcacld: hdd_adapter_iterate() skipped the last adapter, so the scan/suspend
 # 'connection in progress' gate never looked at the hotspot interface.
 echo "-- Applying qcacld adapter iterate fix..."
