@@ -303,6 +303,15 @@ else
     apply_patches "scripts/goodies/patches/adsprpc/common.patch"
 fi
 
+# rmnet: the ingress headroom expansion runs in NAPI softirq context but used
+# GFP_KERNEL (crDroid and PixelOS already have GFP_ATOMIC).
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying rmnet ingress GFP_ATOMIC fix..."
+        apply_patches "scripts/goodies/patches/rmnet/ingress-gfp-atomic.patch"
+        ;;
+esac
+
 echo "-- Applying Boeffla wakelock blocker patch..."
 apply_patches "scripts/goodies/patches/boeffla/boeffla.patch"
 
