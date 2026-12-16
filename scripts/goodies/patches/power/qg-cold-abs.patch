@@ -1,0 +1,19 @@
+Subject: [PATCH] power: qpnp-qg: fix the cold-branch SoC catch-up condition
+
+qg_battery_soc_smooth_tracking() tested abs(raw_soc - soc > 2) in the
+low-temperature branch, i.e. abs() of a comparison, so the 10 s catch-up
+was never taken when the displayed SoC lagged a falling raw SoC. Use
+abs(raw_soc - soc) > 2 as the normal-temperature branch does.
+
+---
+--- a/drivers/power/supply/qcom/qpnp-qg.c	2026-12-16 08:26:05.636329855 +0000
++++ b/drivers/power/supply/qcom/qpnp-qg.c	2026-12-16 08:26:05.637645652 +0000
+@@ -5115,7 +5115,7 @@
+ 		/* Battery in low temperture */
+ 		calculate_average_current(chip);
+ 		/* Calculated average current > 1000mA */
+-		if (chip->param.batt_ma_avg > HEAVY_DISCHARGE_CURRENT || abs(chip->param.batt_raw_soc - chip->param.batt_soc > 2))
++		if (chip->param.batt_ma_avg > HEAVY_DISCHARGE_CURRENT || abs(chip->param.batt_raw_soc - chip->param.batt_soc) > 2)
+ 			/* Heavy loading current, ignore battery soc limit*/
+ 			delta_time = time_since_last_change_sec / CHANGE_SOC_TIME_LIMIT_10S;
+ 		else

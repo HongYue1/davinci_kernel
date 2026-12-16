@@ -255,6 +255,10 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/ufs/clk-gating-highpri.patch" ;;
 esac
 
+# qpnp-qg: abs(raw_soc - soc > 2) in the cold SoC tracking branch (all 4 ROMs)
+echo "-- Applying qpnp-qg cold catch-up fix..."
+apply_patches "scripts/goodies/patches/power/qg-cold-abs.patch"
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
