@@ -1,6 +1,6 @@
 locking: don't hold the RCU read lock for the whole optimistic spin
 
-From Sultan Alsawaf's floral kernel (69e5112ba15b, cc19402544bb). mutex_spin_on_owner() and rwsem_spin_on_owner() kept rcu_read_lock() for as long as the owner ran. With CONFIG_PREEMPT_RCU the tick cannot report a quiescent state for a CPU inside a read-side section, so every spinner stretched the current grace period, and synchronize_rcu() callers waited longer (no rcupdate.rcu_expedited on this device). The lock is now taken only around the owner->on_cpu read, which is the only access that needs it.
+From Sultan Alsawaf's floral kernel (69e5112ba15b, cc19402544bb). mutex_spin_on_owner() and rwsem_spin_on_owner() kept rcu_read_lock() for as long as the owner ran. With CONFIG_PREEMPT_RCU the tick cannot report a quiescent state for a CPU inside a read-side section, so every spinner stretched the current grace period, and synchronize_rcu() callers waited longer (no rcupdate.rcu_expedited on this device). The lock is now taken only around the owner->on_cpu read, which is the only access that needs it. Unlike floral, a NULL rwsem owner at entry still returns true and keeps the caller spinning, as before.
 
 ---
 diff --git a/kernel/locking/mutex.c b/kernel/locking/mutex.c
@@ -60,13 +60,12 @@ diff --git a/kernel/locking/rwsem-xadd.c b/kernel/locking/rwsem-xadd.c
  {
  	struct task_struct *owner = READ_ONCE(sem->owner);
  
--	if (!is_rwsem_owner_spinnable(owner))
-+	if (!owner || !is_rwsem_owner_spinnable(owner))
+ 	if (!is_rwsem_owner_spinnable(owner))
  		return false;
  
 -	rcu_read_lock();
 -	while (owner && (READ_ONCE(sem->owner) == owner)) {
-+	while (true) {
++	while (owner) {
 +		bool on_cpu, same_owner;
 +
  		/*
@@ -78,7 +77,7 @@ diff --git a/kernel/locking/rwsem-xadd.c b/kernel/locking/rwsem-xadd.c
  		 */
 -		barrier();
 +		rcu_read_lock();
-+		same_owner = sem->owner == owner;
++		same_owner = READ_ONCE(sem->owner) == owner;
 +		if (same_owner)
 +			on_cpu = owner->on_cpu &&
 +				 !vcpu_is_preempted(task_cpu(owner));
