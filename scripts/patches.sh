@@ -252,7 +252,9 @@ esac
 case "$ROM_IMPORT" in
     lineageos|derpfest)
         echo "-- Applying UFS clock gating WQ_HIGHPRI patch..."
-        apply_patches "scripts/goodies/patches/ufs/clk-gating-highpri.patch" ;;
+        apply_patches "scripts/goodies/patches/ufs/clk-gating-highpri.patch"
+        # queuecommand error paths: release exactly the holds that were taken
+        apply_patches "scripts/goodies/patches/ufs/queuecommand-holds.patch" ;;
 esac
 
 # Common configs for 4.14

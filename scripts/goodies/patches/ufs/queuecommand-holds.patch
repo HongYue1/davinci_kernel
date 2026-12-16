@@ -1,0 +1,33 @@
+Subject: [PATCH] scsi: ufs: balance the holds on the queuecommand error paths
+
+ufshcd_queuecommand() takes the clock-gating hold, the hibern8 hold and
+the PM QoS vote before it builds the request. The DMA-map failure path
+released the clock-gating hold twice (the upstream fix "Release clock if
+DMA map fails" was merged on top of CAF's ufshcd_release_all() there),
+which leaves the gating count off by one for good. The crypto-prepare
+failure path dropped only the clock-gating hold. Release exactly what was
+taken on both paths.
+
+---
+--- a/drivers/scsi/ufs/ufshcd.c
++++ b/drivers/scsi/ufs/ufshcd.c
+@@ -3816,9 +3816,10 @@
+ 
+ 	err = ufshcd_prepare_lrbp_crypto(hba, cmd, lrbp);
+ 	if (err) {
+-		ufshcd_release(hba, false);
+ 		lrbp->cmd = NULL;
+ 		clear_bit_unlock(tag, &hba->lrb_in_use);
++		ufshcd_release_all(hba);
++		ufshcd_vops_pm_qos_req_end(hba, cmd->request, true);
+ 		goto out;
+ 	}
+ 	lrbp->req_abort_skip = false;
+@@ -3839,7 +3840,6 @@
+ 
+ 	err = ufshcd_map_sg(hba, lrbp);
+ 	if (err) {
+-		ufshcd_release(hba, false);
+ 		lrbp->cmd = NULL;
+ 		clear_bit_unlock(tag, &hba->lrb_in_use);
+ 		ufshcd_release_all(hba);
