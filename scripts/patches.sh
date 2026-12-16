@@ -511,6 +511,17 @@ apply_patches "scripts/goodies/patches/power/chg-log-quiet.patch"
 # qpnp-qg: abs(raw_soc - soc > 2) in the cold SoC tracking branch (all 4 ROMs)
 echo "-- Applying qpnp-qg cold catch-up fix..."
 apply_patches "scripts/goodies/patches/power/qg-cold-abs.patch"
+# qcacld pktlog: the device ini (gEnablePacketLog=1) makes it vmalloc a 10 MB
+# page-reserved ring at Wi-Fi start that stays empty (firmware pktlog needs
+# FEATURE_PKTLOG, off in user builds). PixelOS already builds it out.
+QCACLD_DEFCONFIG=drivers/staging/qcacld-3.0/configs/default_defconfig
+if grep -q '^CONFIG_REMOVE_PKT_LOG := n$' "$QCACLD_DEFCONFIG"; then
+    echo "-- Building qcacld without pktlog..."
+    sed -i 's/^CONFIG_REMOVE_PKT_LOG := n$/CONFIG_REMOVE_PKT_LOG := y/' "$QCACLD_DEFCONFIG"
+    # the RFC 8325 DSCP-to-UP map sits inside the pktlog block: keep it
+    printf '%s\n' 'ifeq ($(CONFIG_HELIUMPLUS), y)' 'CONFIG_WLAN_CUSTOM_DSCP_UP_MAP := y' \
+        'CONFIG_WLAN_SEND_DSCP_UP_MAP_TO_FW := y' 'endif' >> "$QCACLD_DEFCONFIG"
+fi
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
