@@ -1,0 +1,518 @@
+xfrm: backport the upstream fixes for the xfrm interface driver
+
+All four ROM trees carry net/xfrm/xfrm_interface.c at its v4.19.0 state
+(CONFIG_XFRM_INTERFACE=y; Android's IKEv2/IpSec tunnels use it), but none
+of the fixes that linux-4.19.y took for it later. Apply them in order,
+unchanged: 6ac400b7c5e8 (inbound traffic across netns), 6faa62060624 (L3
+slave device in the policy lookup), 28655c632ee0 (memory leak on creation),
+153bd25686d0 (phydev management), f04f067aaa38 (corruption on changelink),
+cbb629783d92 (list corruption for x-netns), 6f8fa5c32d68 (ifname in logs),
+33bafd311856 (no neighbour confirm on PMTU update), 9ea046c4df42 (tx through
+bpf_redirect), a1b98e3b4fb8 (oops deleting an x-netns interface),
+a01cb66b26a3 and b318f319b0c8 (PMTU checks), 3d6fad4686ec (icmp_ndo_send),
+f7594c07fb02 and 33c4a43021ac (reject if_id 0), a538020b9269 (tunnel mode
+fragmentation).
+
+---
+diff --git a/include/net/xfrm.h b/include/net/xfrm.h
+index 7fd42522a..986eab6e8 100644
+--- a/include/net/xfrm.h
++++ b/include/net/xfrm.h
+@@ -295,7 +295,8 @@ struct xfrm_replay {
+ };
+ 
+ struct xfrm_if_cb {
+-	struct xfrm_if	*(*decode_session)(struct sk_buff *skb);
++	struct xfrm_if	*(*decode_session)(struct sk_buff *skb,
++					   unsigned short family);
+ };
+ 
+ void xfrm_if_register_cb(const struct xfrm_if_cb *ifcb);
+@@ -1046,7 +1047,6 @@ static inline void xfrm_dst_destroy(struct xfrm_dst *xdst)
+ void xfrm_dst_ifdown(struct dst_entry *dst, struct net_device *dev);
+ 
+ struct xfrm_if_parms {
+-	char name[IFNAMSIZ];	/* name of XFRM device */
+ 	int link;		/* ifindex of underlying L2 interface */
+ 	u32 if_id;		/* interface identifyer */
+ };
+@@ -1054,7 +1054,6 @@ struct xfrm_if_parms {
+ struct xfrm_if {
+ 	struct xfrm_if __rcu *next;	/* next interface in list */
+ 	struct net_device *dev;		/* virtual device associated with interface */
+-	struct net_device *phydev;	/* physical device */
+ 	struct net *net;		/* netns for packet i/o */
+ 	struct xfrm_if_parms p;		/* interface parms */
+ 
+diff --git a/net/ipv6/xfrm6_output.c b/net/ipv6/xfrm6_output.c
+index 276280d1e..3eb880bfd 100644
+--- a/net/ipv6/xfrm6_output.c
++++ b/net/ipv6/xfrm6_output.c
+@@ -142,6 +142,19 @@ static int __xfrm6_output_finish(struct net *net, struct sock *sk, struct sk_buf
+ 	return x->outer_mode->afinfo->output_finish(sk, skb);
+ }
+ 
++static int xfrm6_noneed_fragment(struct sk_buff *skb)
++{
++	struct frag_hdr *fh;
++	u8 prevhdr = ipv6_hdr(skb)->nexthdr;
++
++	if (prevhdr != NEXTHDR_FRAGMENT)
++		return 0;
++	fh = (struct frag_hdr *)(skb->data + sizeof(struct ipv6hdr));
++	if (fh->nexthdr == NEXTHDR_ESP || fh->nexthdr == NEXTHDR_AUTH)
++		return 1;
++	return 0;
++}
++
+ static int __xfrm6_output(struct net *net, struct sock *sk, struct sk_buff *skb)
+ {
+ 	struct dst_entry *dst = skb_dst(skb);
+@@ -170,6 +183,9 @@ static int __xfrm6_output(struct net *net, struct sock *sk, struct sk_buff *skb)
+ 		xfrm6_local_rxpmtu(skb, mtu);
+ 		kfree_skb(skb);
+ 		return -EMSGSIZE;
++	} else if (toobig && xfrm6_noneed_fragment(skb)) {
++		skb->ignore_df = 1;
++		goto skip_frag;
+ 	} else if (!skb->ignore_df && toobig && skb->sk) {
+ 		xfrm_local_error(skb, mtu);
+ 		kfree_skb(skb);
+diff --git a/net/xfrm/xfrm_interface.c b/net/xfrm/xfrm_interface.c
+index effb038c7..b08385b70 100644
+--- a/net/xfrm/xfrm_interface.c
++++ b/net/xfrm/xfrm_interface.c
+@@ -70,17 +70,28 @@ static struct xfrm_if *xfrmi_lookup(struct net *net, struct xfrm_state *x)
+ 	return NULL;
+ }
+ 
+-static struct xfrm_if *xfrmi_decode_session(struct sk_buff *skb)
++static struct xfrm_if *xfrmi_decode_session(struct sk_buff *skb,
++					    unsigned short family)
+ {
+ 	struct xfrmi_net *xfrmn;
+-	int ifindex;
+ 	struct xfrm_if *xi;
++	int ifindex = 0;
+ 
+-	if (!skb->dev)
++	if (!secpath_exists(skb) || !skb->dev)
+ 		return NULL;
+ 
+-	xfrmn = net_generic(dev_net(skb->dev), xfrmi_net_id);
+-	ifindex = skb->dev->ifindex;
++	switch (family) {
++	case AF_INET6:
++		ifindex = inet6_sdif(skb);
++		break;
++	case AF_INET:
++		ifindex = inet_sdif(skb);
++		break;
++	}
++	if (!ifindex)
++		ifindex = skb->dev->ifindex;
++
++	xfrmn = net_generic(xs_net(xfrm_input_state(skb)), xfrmi_net_id);
+ 
+ 	for_each_xfrmi_rcu(xfrmn->xfrmi[0], xi) {
+ 		if (ifindex == xi->dev->ifindex &&
+@@ -122,7 +133,7 @@ static void xfrmi_dev_free(struct net_device *dev)
+ 	free_percpu(dev->tstats);
+ }
+ 
+-static int xfrmi_create2(struct net_device *dev)
++static int xfrmi_create(struct net_device *dev)
+ {
+ 	struct xfrm_if *xi = netdev_priv(dev);
+ 	struct net *net = dev_net(dev);
+@@ -134,8 +145,6 @@ static int xfrmi_create2(struct net_device *dev)
+ 	if (err < 0)
+ 		goto out;
+ 
+-	strcpy(xi->p.name, dev->name);
+-
+ 	dev_hold(dev);
+ 	xfrmi_link(xfrmn, xi);
+ 
+@@ -145,54 +154,7 @@ static int xfrmi_create2(struct net_device *dev)
+ 	return err;
+ }
+ 
+-static struct xfrm_if *xfrmi_create(struct net *net, struct xfrm_if_parms *p)
+-{
+-	struct net_device *dev;
+-	struct xfrm_if *xi;
+-	char name[IFNAMSIZ];
+-	int err;
+-
+-	if (p->name[0]) {
+-		strlcpy(name, p->name, IFNAMSIZ);
+-	} else {
+-		err = -EINVAL;
+-		goto failed;
+-	}
+-
+-	dev = alloc_netdev(sizeof(*xi), name, NET_NAME_UNKNOWN, xfrmi_dev_setup);
+-	if (!dev) {
+-		err = -EAGAIN;
+-		goto failed;
+-	}
+-
+-	dev_net_set(dev, net);
+-
+-	xi = netdev_priv(dev);
+-	xi->p = *p;
+-	xi->net = net;
+-	xi->dev = dev;
+-	xi->phydev = dev_get_by_index(net, p->link);
+-	if (!xi->phydev) {
+-		err = -ENODEV;
+-		goto failed_free;
+-	}
+-
+-	err = xfrmi_create2(dev);
+-	if (err < 0)
+-		goto failed_dev_put;
+-
+-	return xi;
+-
+-failed_dev_put:
+-	dev_put(xi->phydev);
+-failed_free:
+-	free_netdev(dev);
+-failed:
+-	return ERR_PTR(err);
+-}
+-
+-static struct xfrm_if *xfrmi_locate(struct net *net, struct xfrm_if_parms *p,
+-				   int create)
++static struct xfrm_if *xfrmi_locate(struct net *net, struct xfrm_if_parms *p)
+ {
+ 	struct xfrm_if __rcu **xip;
+ 	struct xfrm_if *xi;
+@@ -200,17 +162,11 @@ static struct xfrm_if *xfrmi_locate(struct net *net, struct xfrm_if_parms *p,
+ 
+ 	for (xip = &xfrmn->xfrmi[0];
+ 	     (xi = rtnl_dereference(*xip)) != NULL;
+-	     xip = &xi->next) {
+-		if (xi->p.if_id == p->if_id) {
+-			if (create)
+-				return ERR_PTR(-EEXIST);
+-
++	     xip = &xi->next)
++		if (xi->p.if_id == p->if_id)
+ 			return xi;
+-		}
+-	}
+-	if (!create)
+-		return ERR_PTR(-ENODEV);
+-	return xfrmi_create(net, p);
++
++	return NULL;
+ }
+ 
+ static void xfrmi_dev_uninit(struct net_device *dev)
+@@ -219,7 +175,6 @@ static void xfrmi_dev_uninit(struct net_device *dev)
+ 	struct xfrmi_net *xfrmn = net_generic(xi->net, xfrmi_net_id);
+ 
+ 	xfrmi_unlink(xfrmn, xi);
+-	dev_put(xi->phydev);
+ 	dev_put(dev);
+ }
+ 
+@@ -313,9 +268,6 @@ xfrmi_xmit2(struct sk_buff *skb, struct net_device *dev, struct flowi *fl)
+ 	int err = -1;
+ 	int mtu;
+ 
+-	if (!dst)
+-		goto tx_err_link_failure;
+-
+ 	dst_hold(dst);
+ 	dst = xfrm_lookup_with_ifid(xi->net, dst, fl, NULL, 0, xi->p.if_id);
+ 	if (IS_ERR(dst)) {
+@@ -336,28 +288,34 @@ xfrmi_xmit2(struct sk_buff *skb, struct net_device *dev, struct flowi *fl)
+ 	if (tdev == dev) {
+ 		stats->collisions++;
+ 		net_warn_ratelimited("%s: Local routing loop detected!\n",
+-				     xi->p.name);
++				     dev->name);
+ 		goto tx_err_dst_release;
+ 	}
+ 
+ 	mtu = dst_mtu(dst);
+-	if (!skb->ignore_df && skb->len > mtu) {
+-		skb_dst_update_pmtu(skb, mtu);
++	if (skb->len > mtu) {
++		skb_dst_update_pmtu_no_confirm(skb, mtu);
+ 
+ 		if (skb->protocol == htons(ETH_P_IPV6)) {
+ 			if (mtu < IPV6_MIN_MTU)
+ 				mtu = IPV6_MIN_MTU;
+ 
+-			icmpv6_send(skb, ICMPV6_PKT_TOOBIG, 0, mtu);
++			if (skb->len > 1280)
++				icmpv6_ndo_send(skb, ICMPV6_PKT_TOOBIG, 0, mtu);
++			else
++				goto xmit;
+ 		} else {
+-			icmp_send(skb, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED,
+-				  htonl(mtu));
++			if (!(ip_hdr(skb)->frag_off & htons(IP_DF)))
++				goto xmit;
++			icmp_ndo_send(skb, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED,
++				      htonl(mtu));
+ 		}
+ 
+ 		dst_release(dst);
+ 		return -EMSGSIZE;
+ 	}
+ 
++xmit:
+ 	xfrmi_scrub_packet(skb, !net_eq(xi->net, dev_net(dev)));
+ 	skb_dst_set(skb, dst);
+ 	skb->dev = tdev;
+@@ -388,6 +346,7 @@ static netdev_tx_t xfrmi_xmit(struct sk_buff *skb, struct net_device *dev)
+ {
+ 	struct xfrm_if *xi = netdev_priv(dev);
+ 	struct net_device_stats *stats = &xi->dev->stats;
++	struct dst_entry *dst = skb_dst(skb);
+ 	struct flowi fl;
+ 	int ret;
+ 
+@@ -397,16 +356,39 @@ static netdev_tx_t xfrmi_xmit(struct sk_buff *skb, struct net_device *dev)
+ 	case htons(ETH_P_IPV6):
+ 		xfrm_decode_session(skb, &fl, AF_INET6);
+ 		memset(IP6CB(skb), 0, sizeof(*IP6CB(skb)));
++		if (!dst) {
++			fl.u.ip6.flowi6_oif = dev->ifindex;
++			fl.u.ip6.flowi6_flags |= FLOWI_FLAG_ANYSRC;
++			dst = ip6_route_output(dev_net(dev), NULL, &fl.u.ip6);
++			if (dst->error) {
++				dst_release(dst);
++				stats->tx_carrier_errors++;
++				goto tx_err;
++			}
++			skb_dst_set(skb, dst);
++		}
+ 		break;
+ 	case htons(ETH_P_IP):
+ 		xfrm_decode_session(skb, &fl, AF_INET);
+ 		memset(IPCB(skb), 0, sizeof(*IPCB(skb)));
++		if (!dst) {
++			struct rtable *rt;
++
++			fl.u.ip4.flowi4_oif = dev->ifindex;
++			fl.u.ip4.flowi4_flags |= FLOWI_FLAG_ANYSRC;
++			rt = __ip_route_output_key(dev_net(dev), &fl.u.ip4);
++			if (IS_ERR(rt)) {
++				stats->tx_carrier_errors++;
++				goto tx_err;
++			}
++			skb_dst_set(skb, &rt->dst);
++		}
+ 		break;
+ 	default:
+ 		goto tx_err;
+ 	}
+ 
+-	fl.flowi_oif = xi->phydev->ifindex;
++	fl.flowi_oif = xi->p.link;
+ 
+ 	ret = xfrmi_xmit2(skb, dev, &fl);
+ 	if (ret < 0)
+@@ -547,7 +529,7 @@ static int xfrmi_change(struct xfrm_if *xi, const struct xfrm_if_parms *p)
+ 
+ static int xfrmi_update(struct xfrm_if *xi, struct xfrm_if_parms *p)
+ {
+-	struct net *net = dev_net(xi->dev);
++	struct net *net = xi->net;
+ 	struct xfrmi_net *xfrmn = net_generic(net, xfrmi_net_id);
+ 	int err;
+ 
+@@ -595,7 +577,7 @@ static int xfrmi_get_iflink(const struct net_device *dev)
+ {
+ 	struct xfrm_if *xi = netdev_priv(dev);
+ 
+-	return xi->phydev->ifindex;
++	return xi->p.link;
+ }
+ 
+ 
+@@ -611,22 +593,21 @@ static void xfrmi_dev_setup(struct net_device *dev)
+ {
+ 	dev->netdev_ops 	= &xfrmi_netdev_ops;
+ 	dev->type		= ARPHRD_NONE;
+-	dev->hard_header_len 	= ETH_HLEN;
+-	dev->min_header_len	= ETH_HLEN;
+ 	dev->mtu		= ETH_DATA_LEN;
+ 	dev->min_mtu		= ETH_MIN_MTU;
+-	dev->max_mtu		= ETH_DATA_LEN;
+-	dev->addr_len		= ETH_ALEN;
++	dev->max_mtu		= IP_MAX_MTU;
+ 	dev->flags 		= IFF_NOARP;
+ 	dev->needs_free_netdev	= true;
+ 	dev->priv_destructor	= xfrmi_dev_free;
+ 	netif_keep_dst(dev);
++
++	eth_broadcast_addr(dev->broadcast);
+ }
+ 
+ static int xfrmi_dev_init(struct net_device *dev)
+ {
+ 	struct xfrm_if *xi = netdev_priv(dev);
+-	struct net_device *phydev = xi->phydev;
++	struct net_device *phydev = __dev_get_by_index(xi->net, xi->p.link);
+ 	int err;
+ 
+ 	dev->tstats = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
+@@ -641,13 +622,19 @@ static int xfrmi_dev_init(struct net_device *dev)
+ 
+ 	dev->features |= NETIF_F_LLTX;
+ 
+-	dev->needed_headroom = phydev->needed_headroom;
+-	dev->needed_tailroom = phydev->needed_tailroom;
++	if (phydev) {
++		dev->needed_headroom = phydev->needed_headroom;
++		dev->needed_tailroom = phydev->needed_tailroom;
+ 
+-	if (is_zero_ether_addr(dev->dev_addr))
+-		eth_hw_addr_inherit(dev, phydev);
+-	if (is_zero_ether_addr(dev->broadcast))
+-		memcpy(dev->broadcast, phydev->broadcast, dev->addr_len);
++		if (is_zero_ether_addr(dev->dev_addr))
++			eth_hw_addr_inherit(dev, phydev);
++		if (is_zero_ether_addr(dev->broadcast))
++			memcpy(dev->broadcast, phydev->broadcast,
++			       dev->addr_len);
++	} else {
++		eth_hw_addr_random(dev);
++		eth_broadcast_addr(dev->broadcast);
++	}
+ 
+ 	return 0;
+ }
+@@ -678,21 +665,27 @@ static int xfrmi_newlink(struct net *src_net, struct net_device *dev,
+ 			struct netlink_ext_ack *extack)
+ {
+ 	struct net *net = dev_net(dev);
+-	struct xfrm_if_parms *p;
++	struct xfrm_if_parms p = {};
+ 	struct xfrm_if *xi;
++	int err;
+ 
+-	xi = netdev_priv(dev);
+-	p = &xi->p;
+-
+-	xfrmi_netlink_parms(data, p);
+-
+-	if (!tb[IFLA_IFNAME])
++	xfrmi_netlink_parms(data, &p);
++	if (!p.if_id) {
++		NL_SET_ERR_MSG(extack, "if_id must be non zero");
+ 		return -EINVAL;
++	}
++
++	xi = xfrmi_locate(net, &p);
++	if (xi)
++		return -EEXIST;
+ 
+-	nla_strlcpy(p->name, tb[IFLA_IFNAME], IFNAMSIZ);
++	xi = netdev_priv(dev);
++	xi->p = p;
++	xi->net = net;
++	xi->dev = dev;
+ 
+-	xi = xfrmi_locate(net, p, 1);
+-	return PTR_ERR_OR_ZERO(xi);
++	err = xfrmi_create(dev);
++	return err;
+ }
+ 
+ static void xfrmi_dellink(struct net_device *dev, struct list_head *head)
+@@ -705,20 +698,24 @@ static int xfrmi_changelink(struct net_device *dev, struct nlattr *tb[],
+ 			   struct netlink_ext_ack *extack)
+ {
+ 	struct xfrm_if *xi = netdev_priv(dev);
+-	struct net *net = dev_net(dev);
+-
+-	xfrmi_netlink_parms(data, &xi->p);
++	struct net *net = xi->net;
++	struct xfrm_if_parms p = {};
+ 
+-	xi = xfrmi_locate(net, &xi->p, 0);
++	xfrmi_netlink_parms(data, &p);
++	if (!p.if_id) {
++		NL_SET_ERR_MSG(extack, "if_id must be non zero");
++		return -EINVAL;
++	}
+ 
+-	if (IS_ERR_OR_NULL(xi)) {
++	xi = xfrmi_locate(net, &p);
++	if (!xi) {
+ 		xi = netdev_priv(dev);
+ 	} else {
+ 		if (xi->dev != dev)
+ 			return -EEXIST;
+ 	}
+ 
+-	return xfrmi_update(xi, &xi->p);
++	return xfrmi_update(xi, &p);
+ }
+ 
+ static size_t xfrmi_get_size(const struct net_device *dev)
+@@ -749,7 +746,7 @@ static struct net *xfrmi_get_link_net(const struct net_device *dev)
+ {
+ 	struct xfrm_if *xi = netdev_priv(dev);
+ 
+-	return dev_net(xi->phydev);
++	return xi->net;
+ }
+ 
+ static const struct nla_policy xfrmi_policy[IFLA_XFRM_MAX + 1] = {
+@@ -799,7 +796,28 @@ static void __net_exit xfrmi_exit_net(struct net *net)
+ 	rtnl_unlock();
+ }
+ 
++static void __net_exit xfrmi_exit_batch_net(struct list_head *net_exit_list)
++{
++	struct net *net;
++	LIST_HEAD(list);
++
++	rtnl_lock();
++	list_for_each_entry(net, net_exit_list, exit_list) {
++		struct xfrmi_net *xfrmn = net_generic(net, xfrmi_net_id);
++		struct xfrm_if __rcu **xip;
++		struct xfrm_if *xi;
++
++		for (xip = &xfrmn->xfrmi[0];
++		     (xi = rtnl_dereference(*xip)) != NULL;
++		     xip = &xi->next)
++			unregister_netdevice_queue(xi->dev, &list);
++	}
++	unregister_netdevice_many(&list);
++	rtnl_unlock();
++}
++
+ static struct pernet_operations xfrmi_net_ops = {
++	.exit_batch = xfrmi_exit_batch_net,
+ 	.init = xfrmi_init_net,
+ 	.exit = xfrmi_exit_net,
+ 	.id   = &xfrmi_net_id,
+diff --git a/net/xfrm/xfrm_policy.c b/net/xfrm/xfrm_policy.c
+index 2cdf81766..095d39609 100644
+--- a/net/xfrm/xfrm_policy.c
++++ b/net/xfrm/xfrm_policy.c
+@@ -2329,9 +2329,11 @@ int __xfrm_policy_check(struct sock *sk, int dir, struct sk_buff *skb,
+ 	ifcb = xfrm_if_get_cb();
+ 
+ 	if (ifcb) {
+-		xi = ifcb->decode_session(skb);
+-		if (xi)
++		xi = ifcb->decode_session(skb, family);
++		if (xi) {
+ 			if_id = xi->p.if_id;
++			net = xi->net;
++		}
+ 	}
+ 	rcu_read_unlock();
+ 
