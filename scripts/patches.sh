@@ -217,6 +217,15 @@ else
     apply_patches "scripts/goodies/patches/dm-verity/common.patch"
 fi
 
+# tfa98xx speaker amp misc devices: bound the profile name and RPC sizes,
+# fail cleanly on copy errors. crDroid has an LF copy of the file.
+echo "-- Applying tfa98xx misc device bounds..."
+if [ "$ROM_IMPORT" = "crdroid" ]; then
+    apply_patches "scripts/goodies/patches/audio/tfa98xx-misc-bounds-crdroid.patch"
+else
+    apply_patches "scripts/goodies/patches/audio/tfa98xx-misc-bounds.patch"
+fi
+
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
