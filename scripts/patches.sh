@@ -336,6 +336,10 @@ if [ "$ROM_IMPORT" = "pixelos" ]; then
 else
     apply_patches "scripts/goodies/patches/pinctrl/msm-relaxed-mmio.patch"
 fi
+# SoundWire master register access: update last_busy before the autosuspend
+# put, so the 3 s autosuspend counts from this access. Same code on all ROMs.
+echo "-- Applying SoundWire master runtime PM order fix..."
+apply_patches "scripts/goodies/patches/audio/swr-last-busy.patch"
 
 # dm-verity: verify on a WQ_HIGHPRI workqueue, as upstream and the Android
 # common kernels do; every cold read of system/vendor/product waits for it.
