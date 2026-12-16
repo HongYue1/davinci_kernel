@@ -1,0 +1,54 @@
+From: Sai Prakash Ranjan <saiprakash.ranjan@codeaurora.org>
+Subject: [PATCH] arm64: Add KRYO4XX silver CPU cores to erratum 1024718 and the spectre-v2 safe list
+
+Kryo 4xx Silver (Qualcomm part 0x805; sm7150/sm8150 little cores) is based
+on Cortex-A55: rdpe corresponds to A55 r1p0, which has erratum 1024718, and
+A55 is not affected by Spectre-v2. The CAF lists of this tree only know
+part 0x803 (r7p12), so hardware DBM stays on and the firmware
+ARCH_WORKAROUND_1 is called on every mm switch.
+
+4.14 backport of mainline:
+  83b0c36b8a13 ("arm64: Add KRYO{3,4}XX CPU cores to spectre-v2 safe list")
+  9b23d95c539e ("arm64: Add KRYO4XX silver CPU cores to erratum list 1530923 and 1024718")
+(MIDR define and the two list entries only; 1530923 needs KVM, not built.)
+---
+diff --git a/arch/arm64/include/asm/cputype.h b/arch/arm64/include/asm/cputype.h
+index fe87165..5507d8d 100644
+--- a/arch/arm64/include/asm/cputype.h
++++ b/arch/arm64/include/asm/cputype.h
+@@ -156,6 +156,10 @@
+ 	MIDR_CPU_MODEL(ARM_CPU_IMP_QCOM, ARM_CPU_PART_KRYO2XX_GOLD)
+ #define MIDR_KRYO2XX_SILVER \
+ 	MIDR_CPU_MODEL(ARM_CPU_IMP_QCOM, ARM_CPU_PART_KRYO2XX_SILVER)
++/* Kryo 4xx Silver (sm7150/sm8150 little cores, Cortex-A55 based) */
++#define QCOM_CPU_PART_KRYO_4XX_SILVER	0x805
++#define MIDR_QCOM_KRYO_4XX_SILVER \
++	MIDR_CPU_MODEL(ARM_CPU_IMP_QCOM, QCOM_CPU_PART_KRYO_4XX_SILVER)
+ 
+ #ifndef __ASSEMBLY__
+ 
+diff --git a/arch/arm64/kernel/cpu_errata.c b/arch/arm64/kernel/cpu_errata.c
+index 53c631d..fac5a92 100644
+--- a/arch/arm64/kernel/cpu_errata.c
++++ b/arch/arm64/kernel/cpu_errata.c
+@@ -518,6 +518,7 @@ static const struct midr_range spectre_v2_safe_list[] = {
+ 	MIDR_ALL_VERSIONS(MIDR_KRYO3S),
+ 	MIDR_ALL_VERSIONS(MIDR_KRYO4S),
+ 	MIDR_ALL_VERSIONS(MIDR_KRYO2XX_SILVER),
++	MIDR_ALL_VERSIONS(MIDR_QCOM_KRYO_4XX_SILVER),
+ 	MIDR_RANGE(MIDR_KRYO4G, 0, 0, 12, 13),
+ 	MIDR_RANGE(MIDR_KRYO4G, 13, 15,
+ 		   (MIDR_VARIANT_MASK >> MIDR_VARIANT_SHIFT),
+diff --git a/arch/arm64/kernel/cpufeature.c b/arch/arm64/kernel/cpufeature.c
+index 4be295b..37fea73 100644
+--- a/arch/arm64/kernel/cpufeature.c
++++ b/arch/arm64/kernel/cpufeature.c
+@@ -972,6 +972,8 @@ static bool cpu_has_broken_dbm(void)
+ 		MIDR_RANGE(MIDR_CORTEX_A55, 0, 0, 1, 0),
+ 		MIDR_RANGE(MIDR_KRYO3S, 7, 12, 7, 12),
+ 		MIDR_RANGE(MIDR_KRYO4S, 7, 12, 7, 12),
++		/* Kryo4xx Silver (rdpe => r1p0) */
++		MIDR_RANGE(MIDR_QCOM_KRYO_4XX_SILVER, 0xd, 0xe, 0xd, 0xe),
+ #endif
+ 		{},
+ 	};
