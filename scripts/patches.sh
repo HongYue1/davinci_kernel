@@ -496,6 +496,10 @@ apply_patches "scripts/goodies/patches/kernel/taskstats2-foreach-attr.patch"
 # queued twice, and a NULL endpoint descriptor in giveback after a disable.
 echo "-- Applying dwc3 crash fixes..."
 apply_patches "scripts/goodies/patches/usb/dwc3-crashfix.patch"
+# icnss: regulator power-on error unwind disabled the regulator that failed
+# to enable (unbalanced disable on a shared rail; all ROMs)
+echo "-- Applying icnss regulator unwind fix..."
+apply_patches "scripts/goodies/patches/wlan/icnss-vreg-unwind.patch"
 # ALSA pcm volume/usr controls: snd_ctl_add() already frees the control info
 # on failure, so the error path must not free it again. Same file on all ROMs.
 echo "-- Applying ALSA pcm control error-path fix..."
