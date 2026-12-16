@@ -660,6 +660,11 @@ case "$ROM_IMPORT" in
         echo "-- Applying qcacld SAP assoc confirm IE leak fix..."
         apply_patches "scripts/goodies/patches/wlan/sap-assoc-cnf-ies.patch" ;;
 esac
+# qcacld SAP: (re)assoc requests with a wrong SSID were accepted (lim_chk_ssid()
+# compared the memcmp result with true, and lim_cmp_ssid() skipped the last SSID
+# byte; CLO aca93a99 + 54d93a74a). Same code on all ROMs.
+echo "-- Applying qcacld SAP assoc SSID check fix..."
+apply_patches "scripts/goodies/patches/wlan/sap-assoc-ssid-check.patch"
 
 # Xiaomi QG/SMB5/step-chg: CAF default debug masks and pr_debug for per-poll prints
 # (they filled the 128 KB log ring in ~10 min while charging); all 4 ROMs

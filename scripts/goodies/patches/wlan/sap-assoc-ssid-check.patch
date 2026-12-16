@@ -1,0 +1,39 @@
+qcacld-3.0: reject SAP (re)assoc requests with a wrong SSID
+
+Backport of CLO qcacld-3.0 aca93a99 and 54d93a74a: lim_cmp_ssid() returns the
+memcmp result (0 on a match), but lim_chk_ssid() tested it against true (1), so
+a request whose SSID differs from the hotspot's was accepted unless memcmp
+happened to return exactly 1. Check for 0. lim_cmp_ssid() also compared the
+whole tSirMacSSid for ssId.length bytes, i.e. the length byte and all but the
+last SSID byte; compare the lengths, then the SSID bytes.
+
+---
+diff --git a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_assoc_utils.c b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_assoc_utils.c
+index 9dbb4a89f..6c11cf3bc 100644
+--- a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_assoc_utils.c
++++ b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_assoc_utils.c
+@@ -74,7 +74,10 @@
+  */
+ uint32_t lim_cmp_ssid(tSirMacSSid *rx_ssid, struct pe_session *session_entry)
+ {
+-	return qdf_mem_cmp(rx_ssid, &session_entry->ssId,
++	if (session_entry->ssId.length != rx_ssid->length)
++		return 1;
++
++	return qdf_mem_cmp(rx_ssid->ssId, &session_entry->ssId.ssId,
+ 				session_entry->ssId.length);
+ }
+ 
+diff --git a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_assoc_req_frame.c b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_assoc_req_frame.c
+index 9ede9a818..eaa4cb060 100644
+--- a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_assoc_req_frame.c
++++ b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_assoc_req_frame.c
+@@ -359,7 +359,7 @@ static bool lim_chk_ssid(struct mac_context *mac_ctx, tpSirMacMgmtHdr hdr,
+ 			 struct pe_session *session, tpSirAssocReq assoc_req,
+ 			 uint8_t sub_type)
+ {
+-	if (lim_cmp_ssid(&assoc_req->ssId, session) != true)
++	if (!lim_cmp_ssid(&assoc_req->ssId, session))
+ 		return true;
+ 
+ 	pe_err("%s Req with ssid wrong(Rcvd: %.*s self: %.*s) from "
