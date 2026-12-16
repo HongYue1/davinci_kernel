@@ -470,6 +470,13 @@ if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
     echo "-- Applying mutex spin delay removal..."
     apply_patches "scripts/goodies/patches/locking/mutex-spin-udelay.patch"
 fi
+# mutex/rwsem optimistic spinning takes the RCU read lock only around the owner
+# check, not for the whole spin (Sultan Alsawaf's floral kernel; PixelOS has the
+# mutex half and a newer rwsem)
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying short RCU sections in lock spinning..."
+    apply_patches "scripts/goodies/patches/locking/spin-rcu.patch"
+fi
 # CAF taskstats2: a dump request without its FOREACH attribute dereferenced NULL
 # with genl_mutex held (all 4 ROMs)
 echo "-- Applying taskstats2 dump attribute check..."
