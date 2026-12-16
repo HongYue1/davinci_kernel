@@ -170,6 +170,11 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/kgsl/cp-parser-hardening.patch" ;;
 esac
 
+# kgsl: mmap limited to the opening process like the ioctls, and no map_count
+# update on an entry that is being freed (CLO cf0cc17f, 76e43c64). All ROMs.
+echo "-- Applying kgsl mmap owner check..."
+apply_patches "scripts/goodies/patches/kgsl/mmap-owner.patch"
+
 # Display: drop the sde encoder's 300 us CPU_DMA_LATENCY vote on CPU0-1 (held
 # them in WFI for every frame stream); PixelOS and crDroid ship without it.
 if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
