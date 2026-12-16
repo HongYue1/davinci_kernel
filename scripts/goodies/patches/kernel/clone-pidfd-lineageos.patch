@@ -1,0 +1,90 @@
+From: Al Viro <viro@zeniv.linux.org.uk>
+Subject: [PATCH] copy_process(): don't use ksys_close() on cleanups
+
+Upstream 6fd2fe494b17 + 28dd29c06d0d (v5.3), for the LineageOS CLONE_PIDFD
+backport; the other three trees already have the first one.
+
+anon_inode_getfd() should be used *ONLY* in situations when we are
+guaranteed to be past the last failure point (including copying the
+descriptor number to userland, at that). And ksys_close() should not be
+used for cleanups at all: another thread of the parent can already use or
+replace that descriptor. Reserve the descriptor, create the file with
+anon_inode_getfile() and install it only past the last failure point.
+28dd29c06d0d: return a proper negative error code when anon_inode_getfile()
+fails, otherwise _do_fork() takes the descriptor number for a task pointer.
+
+The old pidfd_create() stays (marked __maybe_unused) so that the Droidspaces
+pidfd patches that use it as context still apply unchanged.
+
+Signed-off-by: Al Viro <viro@zeniv.linux.org.uk>
+Reviewed-by: Jann Horn <jannh@google.com>
+Signed-off-by: Christian Brauner <christian@brauner.io>
+---
+diff --git a/kernel/fork.c b/kernel/fork.c
+index e21a104..61fe9b4 100644
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -1613,7 +1613,7 @@ const struct file_operations pidfd_fops = {
+  * Return: On success, a cloexec pidfd is returned.
+  *         On error, a negative errno number will be returned.
+  */
+-static int pidfd_create(struct pid *pid)
++static int __maybe_unused pidfd_create(struct pid *pid)
+ {
+ 	int fd;
+ 
+@@ -1699,6 +1699,7 @@ static __latent_entropy struct task_struct *copy_process(
+ {
+ 	int pidfd = -1, retval;
+ 	struct task_struct *p;
++	struct file *pidfile = NULL;
+ 
+ 	if ((clone_flags & (CLONE_NEWNS|CLONE_FS)) == (CLONE_NEWNS|CLONE_FS))
+ 		return ERR_PTR(-EINVAL);
+@@ -1961,11 +1962,21 @@ static __latent_entropy struct task_struct *copy_process(
+ 	 * if the fd table isn't shared).
+ 	 */
+ 	if (clone_flags & CLONE_PIDFD) {
+-		retval = pidfd_create(pid);
++		retval = get_unused_fd_flags(O_RDWR | O_CLOEXEC);
+ 		if (retval < 0)
+ 			goto bad_fork_free_pid;
+ 
+ 		pidfd = retval;
++
++		pidfile = anon_inode_getfile("[pidfd]", &pidfd_fops, pid,
++					      O_RDWR | O_CLOEXEC);
++		if (IS_ERR(pidfile)) {
++			put_unused_fd(pidfd);
++			retval = PTR_ERR(pidfile);
++			goto bad_fork_free_pid;
++		}
++		get_pid(pid);	/* held by pidfile now */
++
+ 		retval = put_user(pidfd, parent_tidptr);
+ 		if (retval)
+ 			goto bad_fork_put_pidfd;
+@@ -2081,6 +2092,10 @@ static __latent_entropy struct task_struct *copy_process(
+ 		goto bad_fork_cancel_cgroup;
+ 	}
+ 
++	/* past the last point of failure */
++	if (pidfile)
++		fd_install(pidfd, pidfile);
++
+ 	init_task_pid_links(p);
+ 	if (likely(p->pid)) {
+ 		ptrace_init_task(p, (clone_flags & CLONE_PTRACE) || trace);
+@@ -2147,8 +2162,10 @@ bad_fork_cancel_cgroup:
+ bad_fork_cgroup_threadgroup_change_end:
+ 	cgroup_threadgroup_change_end(current);
+ bad_fork_put_pidfd:
+-	if (clone_flags & CLONE_PIDFD)
+-		sys_close(pidfd);
++	if (clone_flags & CLONE_PIDFD) {
++		fput(pidfile);
++		put_unused_fd(pidfd);
++	}
+ bad_fork_free_pid:
+ 	if (pid != &init_struct_pid)
+ 		free_pid(pid);

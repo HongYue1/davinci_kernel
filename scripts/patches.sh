@@ -488,6 +488,14 @@ if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
     echo "-- Applying mutex spin delay removal..."
     apply_patches "scripts/goodies/patches/locking/mutex-spin-udelay.patch"
 fi
+# clone(CLONE_PIDFD) error paths (upstream 6fd2fe494b17, 28dd29c06d0d): LineageOS
+# installed the pidfd before the last failure point and closed it with sys_close();
+# the other trees return the fd number as a task pointer if the pidfd file can't be made
+if [ "$ROM_IMPORT" = "lineageos" ]; then
+    apply_patches "scripts/goodies/patches/kernel/clone-pidfd-lineageos.patch"
+else
+    apply_patches "scripts/goodies/patches/kernel/clone-pidfd-errcode.patch"
+fi
 # CAF taskstats2: a dump request without its FOREACH attribute dereferenced NULL
 # with genl_mutex held (all 4 ROMs)
 echo "-- Applying taskstats2 dump attribute check..."
