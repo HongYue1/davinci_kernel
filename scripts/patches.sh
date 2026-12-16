@@ -513,6 +513,13 @@ esac
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
+# qrtr: a failed tx flow allocation in qrtr_tx_wait() returned with the
+# node's tx mutex held, so the next sender to that node hung (Google's
+# Pixel 4a kernel, 3888d1a3f951); a failed radix tree insert leaked the
+# flow. Same code on all ROMs.
+echo "-- Applying qrtr tx wait unlock fix..."
+apply_patches "scripts/goodies/patches/net/qrtr-tx-wait-unlock.patch"
+
 # cgroup v2 freezer backport fixes: no wake_up_process() on every cgroup move
 # (upstream 742e8cd3e1ba, all ROMs); LineageOS also lacks the ptrace_stop()
 # frozen-state fixes (05b289263772, 937c6b27c73e) the other trees carry.

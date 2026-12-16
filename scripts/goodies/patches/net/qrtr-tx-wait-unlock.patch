@@ -1,0 +1,33 @@
+Subject: [PATCH] net: qrtr: unlock the tx flow mutex when the flow allocation fails
+
+qrtr_tx_wait() takes node->qrtr_tx_lock and returned 1 with it still held
+when kzalloc() of a new tx flow failed, so the next sender to that node
+blocked forever. Unlock before returning (Google's
+android-msm-sunfish-4.14 kernel, 3888d1a3f951).
+
+A failed radix_tree_insert() also left the new flow outside the tree:
+its pending count and waiters were never seen again and the flow leaked.
+Free it and send without flow control, as mainline does.
+
+---
+--- a/net/qrtr/qrtr.c
++++ b/net/qrtr/qrtr.c
+@@ -483,10 +483,16 @@
+ 	flow = radix_tree_lookup(&node->qrtr_tx_flow, key);
+ 	if (!flow) {
+ 		flow = kzalloc(sizeof(*flow), GFP_KERNEL);
+-		if (!flow)
++		if (!flow) {
++			mutex_unlock(&node->qrtr_tx_lock);
+ 			return 1;
++		}
+ 		INIT_LIST_HEAD(&flow->waiters);
+-		radix_tree_insert(&node->qrtr_tx_flow, key, flow);
++		if (radix_tree_insert(&node->qrtr_tx_flow, key, flow)) {
++			kfree(flow);
++			mutex_unlock(&node->qrtr_tx_lock);
++			return 1;
++		}
+ 	}
+ 	mutex_unlock(&node->qrtr_tx_lock);
+ 
