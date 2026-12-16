@@ -123,13 +123,6 @@ apply_patches "$SSR_PATCH2"
 apply_patches "$SSR_PATCH3"
 apply_patches "$SSR_PATCH4"
 
-# Page allocator: rmqueue_bulk() lets go of zone->lock between pages when another
-# CPU waits for it (Sultan Alsawaf's sm8150 kernel); PixelOS already has it.
-if [ "$ROM_IMPORT" != "pixelos" ]; then
-    echo "-- Applying rmqueue_bulk zone lock relax..."
-    apply_patches "scripts/goodies/patches/mm/rmqueue-bulk-relax.patch"
-fi
-
 # Scheduler, memory and GPU feature ports
 # BORE_VARIANT: hybrid (default, in-repo port) or 510 (BORE 5.1.0 semantics:
 # burst score lowers the load weight like nice, vruntime is not rescaled)
