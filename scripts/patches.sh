@@ -817,6 +817,11 @@ if [ "$ROM_IMPORT" = "crdroid" ]; then
 else
     apply_patches "scripts/goodies/patches/wlan/lim-rmf-fils-bounds.patch"
 fi
+# qcacmn scan: MBSSID beacon parsing read element lengths past the IE buffer
+# and the MaxBSSID indicator before the length check (any AP in range); walk
+# the elements like cfg80211 does. Same code on all ROMs.
+echo "-- Applying qcacmn MBSSID parsing bounds..."
+apply_patches "scripts/goodies/patches/wlan/scan-mbssid-bounds.patch"
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
