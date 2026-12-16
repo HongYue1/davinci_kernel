@@ -147,6 +147,13 @@ if [ "$ROM_IMPORT" != "crdroid" ]; then
     apply_patches "scripts/goodies/patches/display/atomic-recycle/common.patch"
 fi
 
+# Display: every vblank called sysfs_notify() on the CRTC vsync_event node,
+# which queues a kworker (kernfs_mutex, inode lookups, fsnotify) from the MDSS
+# IRQ 60 times a second while vsync is on; nothing on the device polls the node
+# (no open file descriptors on it). The node stays readable. Same on all ROMs.
+echo "-- Applying display/vsync-notify-off..."
+apply_patches "scripts/goodies/patches/display/vsync-notify-off/common.patch"
+
 # Display: drop the sde encoder's 300 us CPU_DMA_LATENCY vote on CPU0-1 (held
 # them in WFI for every frame stream); PixelOS and crDroid ship without it.
 if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
