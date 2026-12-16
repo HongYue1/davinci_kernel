@@ -147,6 +147,14 @@ if [ "$ROM_IMPORT" != "pixelos" ]; then
     apply_patches "scripts/goodies/patches/sched-overhead/quiet-vmstat-nohz.patch"
 fi
 
+# schedutil: the forced update after a cpufreq limits change (next_freq =
+# UINT_MAX) was held back by down_rate_limit_us as if it were a decrease, so
+# DVFS froze for up to 20 ms after every boost. PixelOS has the mainline code.
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying schedutil limits-change rate limit fix..."
+    apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT-limits.patch"
+fi
+
 # memlat: one parallel IPI per busy CPU instead of one synchronous IPI per
 # perf event (LOS and DerpFest share the stock CAF driver; crDroid and
 # PixelOS carry a different, already optimised version)
