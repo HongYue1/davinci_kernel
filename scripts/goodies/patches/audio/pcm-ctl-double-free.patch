@@ -1,0 +1,36 @@
+Subject: [PATCH] ALSA: pcm: do not free the volume/usr control info twice
+
+snd_ctl_add() frees the control on failure, and the private_free of the
+volume and usr controls frees their info with it. The error paths of
+snd_pcm_add_volume_ctls() and snd_pcm_add_usr_ctls() then freed info a
+second time. Free only the name buffer and return the real error.
+
+---
+--- a/sound/core/pcm_lib.c
++++ b/sound/core/pcm_lib.c
+@@ -2578,9 +2578,9 @@
+ 	info->kctl->private_free = pcm_volume_ctl_private_free;
+ 	err = snd_ctl_add(pcm->card, info->kctl);
+ 	if (err < 0) {
+-		kfree(info);
++		/* snd_ctl_add() freed the control, and info with it */
+ 		kfree(knew.name);
+-		return -ENOMEM;
++		return err;
+ 	}
+ 	pcm->streams[stream].vol_kctl = info->kctl;
+ 	if (info_ret)
+@@ -2668,11 +2668,11 @@
+ 	info->kctl->private_free = pcm_usr_ctl_private_free;
+ 	err = snd_ctl_add(pcm->card, info->kctl);
+ 	if (err < 0) {
+-		kfree(info);
++		/* snd_ctl_add() freed the control, and info with it */
+ 		kfree(knew.name);
+ 		pr_err("%s: snd_ctl_add failed:%d\n", __func__,
+ 			err);
+-		return -ENOMEM;
++		return err;
+ 	}
+ 	pcm->streams[stream].usr_kctl = info->kctl;
+ 	if (info_ret)

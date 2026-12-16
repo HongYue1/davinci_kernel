@@ -220,6 +220,11 @@ fi
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
+# ALSA pcm volume/usr controls: snd_ctl_add() already frees the control info
+# on failure, so the error path must not free it again. Same file on all ROMs.
+echo "-- Applying ALSA pcm control error-path fix..."
+apply_patches "scripts/goodies/patches/audio/pcm-ctl-double-free.patch"
+
 # ufs-qcom PM QoS: create the knobs (pm_qos_enable, pm_qos_latency_us) and start with the vote off;
 # PixelOS and crDroid dropped UFS PM QoS from ufs-qcom altogether.
 case "$ROM_IMPORT" in
