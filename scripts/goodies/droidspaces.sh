@@ -279,7 +279,7 @@ ds_apply_nongki_configs() {
     ds_config_group "Network isolation (NAT/none)" \
         CONFIG_NET_NS CONFIG_VETH CONFIG_BRIDGE CONFIG_NETFILTER \
         CONFIG_BRIDGE_NETFILTER CONFIG_NETFILTER_ADVANCED CONFIG_NF_CONNTRACK \
-        CONFIG_IP_NF_IPTABLES CONFIG_IP_NF_FILTER CONFIG_NF_NAT CONFIG_NF_TABLES \
+        CONFIG_IP_NF_IPTABLES CONFIG_IP_NF_FILTER CONFIG_NF_NAT \
         CONFIG_IP_NF_TARGET_MASQUERADE CONFIG_NETFILTER_XT_TARGET_MASQUERADE \
         CONFIG_NETFILTER_XT_TARGET_TCPMSS CONFIG_NETFILTER_XT_MATCH_ADDRTYPE \
         CONFIG_NF_CONNTRACK_NETLINK CONFIG_NF_NAT_REDIRECT \
@@ -316,9 +316,11 @@ ds_apply_nongki_configs() {
         CONFIG_NETFILTER_XT_TARGET_NFLOG
     ds_config_group "User namespaces (Docker, sandboxing)" \
         CONFIG_USER_NS
-
-    ds_config CONFIG_ANDROID_PARANOID_NETWORK "n"
-    ds_log "  disabled ANDROID_PARANOID_NETWORK (container internet)"
+    # No CONFIG_NF_TABLES: with no NF_TABLES_INET/IPV4/IPV6 family and no NFT_*
+    # expression it only adds the nf_tables netlink core (a frequent LPE source)
+    # and no nft ruleset can be built; containers use iptables-legacy (IP_NF_*).
+    # No CONFIG_ANDROID_PARANOID_NETWORK line: no Kconfig in these trees defines
+    # it (INTERNET is enforced by netd's BPF program), so it did nothing.
 }
 
 # --- systemd 258-262 backports --------------------------------------------
