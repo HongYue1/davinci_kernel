@@ -617,6 +617,11 @@ apply_patches "scripts/goodies/patches/thermal/relaxed-poll.patch"
 # 'connection in progress' gate never looked at the hotspot interface.
 echo "-- Applying qcacld adapter iterate fix..."
 apply_patches "scripts/goodies/patches/wlan/adapter-iterate-all.patch"
+# qcacld/cmn: bounds on privileged netlink/ioctl/sysfs inputs that CLO fixed
+# later (roam freq list, softap STA list, auth mgmt_tx, wifi_pos fields,
+# power debug stats, adapter init). Same hunks on all ROMs.
+echo "-- Applying qcacld input bounds fixes..."
+apply_patches "scripts/goodies/patches/wlan/clo-input-bounds.patch"
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
