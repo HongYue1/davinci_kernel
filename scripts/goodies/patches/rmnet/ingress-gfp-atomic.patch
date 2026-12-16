@@ -1,0 +1,23 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] net: rmnet: use GFP_ATOMIC for the ingress headroom expansion
+
+rmnet_map_ingress_handler() runs from the rx_handler of the real device,
+i.e. from NAPI softirq context, where pskb_expand_head(..., GFP_KERNEL) may
+sleep. Use GFP_ATOMIC as mainline, crDroid and PixelOS do. Only reached
+when the real device is an Ethernet device (ARPHRD_ETHER); rmnet_ipa0 is
+RAWIP, so this path is not taken on davinci today.
+
+---
+diff --git a/drivers/net/ethernet/qualcomm/rmnet/rmnet_handlers.c b/drivers/net/ethernet/qualcomm/rmnet/rmnet_handlers.c
+index 3dda25246..9a5409f54 100644
+--- a/drivers/net/ethernet/qualcomm/rmnet/rmnet_handlers.c
++++ b/drivers/net/ethernet/qualcomm/rmnet/rmnet_handlers.c
+@@ -375,7 +375,7 @@ rmnet_map_ingress_handler(struct sk_buff *skb,
+ 					   struct rmnet_port *port);
+ 
+ 	if (skb->dev->type == ARPHRD_ETHER) {
+-		if (pskb_expand_head(skb, ETH_HLEN, 0, GFP_KERNEL)) {
++		if (pskb_expand_head(skb, ETH_HLEN, 0, GFP_ATOMIC)) {
+ 			kfree_skb(skb);
+ 			return;
+ 		}
