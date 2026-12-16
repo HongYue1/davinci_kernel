@@ -10,7 +10,9 @@ Numbers below were measured on a Mi 9T running LineageOS unless noted.
 
 ## Highlights
 
-The biggest measured differences against the stock ROM kernels:
+The biggest measured differences, each measured as this kernel with and
+without that one change (where the "without" side is how the ROM's own
+kernel behaves, e.g. cfq, UFS power-QoS on):
 
 | Area | What changed | Measured |
 |---|---|---|
