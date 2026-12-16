@@ -75,6 +75,20 @@ esac
 echo "-- Applying BORE scheduler patch ($BORE_VARIANT)..."
 apply_patches "$BORE_DIR/$ROM_IMPORT.patch"
 
+# Suspend: wakeups are cleared before the PM_SUSPEND_PREPARE notifiers instead of
+# after them, a wakeup while freezing aborts at once, and the freeze timeout is
+# 1 s instead of 20 s (Sultan Alsawaf's sm8150 kernel). PixelOS has all three,
+# crDroid the timeout.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying suspend freezer fixes..."
+        apply_patches "scripts/goodies/patches/power/freezer-timeout.patch" \
+                      "scripts/goodies/patches/power/freezer-wakeups.patch" ;;
+    crdroid)
+        echo "-- Applying suspend freezer wakeup fixes..."
+        apply_patches "scripts/goodies/patches/power/freezer-wakeups.patch" ;;
+esac
+
 if [ "$ROM_IMPORT" != "pixelos" ] && [ "$ROM_IMPORT" != "derpfest" ]; then
     # PixelOS and DerpFest already ship their own MGLRU backport
     echo "-- Applying MGLRU patch..."
