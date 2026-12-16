@@ -1,0 +1,105 @@
+From: Roman Gushchin <guro@fb.com>
+Subject: [PATCH] cgroup: prevent spurious transition into non-frozen state
+
+Upstream cb2c4cd87874 + 96b9c592def5 (v5.2), as carried by the DerpFest and
+crDroid trees; the LineageOS and PixelOS v2 freezer backports stop before them.
+
+If freezing of a cgroup races with waking of a task from the frozen state
+(like waiting in vfork() or in do_signal_stop()), the task entered
+cgroup_leave_frozen(true), the cgroup's nr_frozen_tasks dropped and the
+cgroup was switched to the unfrozen state. Keep cgroup_leave_frozen(true)
+for terminating processes, use cgroup_leave_frozen(false) otherwise, and
+set JOBCTL_TRAP_FREEZE explicitly when the task stays frozen. A frozen task
+can then no longer reach the exit path, so cgroup_freezer_frozen_exit() goes
+and cgroup_exit() warns instead.
+
+Signed-off-by: Roman Gushchin <guro@fb.com>
+Signed-off-by: Tejun Heo <tj@kernel.org>
+---
+diff --git a/include/linux/cgroup.h b/include/linux/cgroup.h
+index af89c03..2a6c9aa 100644
+--- a/include/linux/cgroup.h
++++ b/include/linux/cgroup.h
+@@ -848,7 +848,6 @@ void cgroup_update_frozen(struct cgroup *cgrp);
+ void cgroup_freeze(struct cgroup *cgrp, bool freeze);
+ void cgroup_freezer_migrate_task(struct task_struct *task, struct cgroup *src,
+ 				 struct cgroup *dst);
+-void cgroup_freezer_frozen_exit(struct task_struct *task);
+ static inline bool cgroup_task_freeze(struct task_struct *task)
+ {
+ 	bool ret;
+diff --git a/kernel/cgroup/cgroup.c b/kernel/cgroup/cgroup.c
+index 296f742..fa9eb8d 100644
+--- a/kernel/cgroup/cgroup.c
++++ b/kernel/cgroup/cgroup.c
+@@ -5972,9 +5972,8 @@ void cgroup_exit(struct task_struct *tsk)
+ 		list_add_tail(&tsk->cg_list, &cset->dying_tasks);
+ 		cset->nr_tasks--;
+ 
+-		if (unlikely(cgroup_task_frozen(tsk)))
+-			cgroup_freezer_frozen_exit(tsk);
+-		else if (unlikely(cgroup_task_freeze(tsk)))
++		WARN_ON_ONCE(cgroup_task_frozen(tsk));
++		if (unlikely(cgroup_task_freeze(tsk)))
+ 			cgroup_update_frozen(task_dfl_cgroup(tsk));
+ 
+ 		spin_unlock_irq(&css_set_lock);
+diff --git a/kernel/cgroup/freezer.c b/kernel/cgroup/freezer.c
+index aec0aad..3984dd6 100644
+--- a/kernel/cgroup/freezer.c
++++ b/kernel/cgroup/freezer.c
+@@ -139,19 +139,13 @@ void cgroup_leave_frozen(bool always_leave)
+ 		cgroup_update_frozen(cgrp);
+ 		WARN_ON_ONCE(!current->frozen);
+ 		current->frozen = false;
++	} else if (!(current->jobctl & JOBCTL_TRAP_FREEZE)) {
++		spin_lock(&current->sighand->siglock);
++		current->jobctl |= JOBCTL_TRAP_FREEZE;
++		set_thread_flag(TIF_SIGPENDING);
++		spin_unlock(&current->sighand->siglock);
+ 	}
+ 	spin_unlock_irq(&css_set_lock);
+-
+-	if (unlikely(current->frozen)) {
+-		/*
+-		 * If the task remained in the frozen state,
+-		 * make sure it won't reach userspace without
+-		 * entering the signal handling loop.
+-		 */
+-		spin_lock_irq(&current->sighand->siglock);
+-		recalc_sigpending();
+-		spin_unlock_irq(&current->sighand->siglock);
+-	}
+ }
+ 
+ /*
+@@ -263,16 +257,6 @@ void cgroup_freezer_migrate_task(struct task_struct *task,
+ 	cgroup_freeze_task(task, test_bit(CGRP_FREEZE, &dst->flags));
+ }
+ 
+-void cgroup_freezer_frozen_exit(struct task_struct *task)
+-{
+-	struct cgroup *cgrp = task_dfl_cgroup(task);
+-
+-	lockdep_assert_held(&css_set_lock);
+-
+-	cgroup_dec_frozen_cnt(cgrp);
+-	cgroup_update_frozen(cgrp);
+-}
+-
+ void cgroup_freeze(struct cgroup *cgrp, bool freeze)
+ {
+ 	struct cgroup_subsys_state *css;
+diff --git a/kernel/signal.c b/kernel/signal.c
+index 6038903..05ffae3 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -2373,7 +2373,7 @@ relock:
+ 		 */
+ 		if (unlikely(cgroup_task_frozen(current))) {
+ 			spin_unlock_irq(&sighand->siglock);
+-			cgroup_leave_frozen(true);
++			cgroup_leave_frozen(false);
+ 			goto relock;
+ 		}
+ 
