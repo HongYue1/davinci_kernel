@@ -1,0 +1,64 @@
+PM / suspend, freezer: no lost or late-caught wakeups
+
+From Sultan Alsawaf's sm8150 4.14 kernel (floral 72b078af900a, ffd7943b5013):
+
+- Clear wakeups in enter_state() before the PM_SUSPEND_PREPARE notifiers
+  run, not in freeze_processes() after them: a wakeup reported from a
+  notifier or a driver at that point was wiped and the system suspended
+  anyway.
+- try_to_freeze_tasks() checks for a wakeup before it stops on "nothing
+  left to freeze" and returns -EBUSY on a wakeup, so suspend is aborted
+  right away instead of after a full device suspend/resume round.
+
+---
+diff --git a/kernel/power/process.c b/kernel/power/process.c
+index 1ae7f93ef..1d9fcb661 100644
+--- a/kernel/power/process.c
++++ b/kernel/power/process.c
+@@ -64,14 +64,14 @@ static int try_to_freeze_tasks(bool user_only)
+ 			todo += wq_busy;
+ 		}
+ 
+-		if (!todo || time_after(jiffies, end_time))
+-			break;
+-
+ 		if (pm_wakeup_pending()) {
+ 			wakeup = true;
+ 			break;
+ 		}
+ 
++		if (!todo || time_after(jiffies, end_time))
++			break;
++
+ 		/*
+ 		 * We need to retry, but first give the freezing tasks some
+ 		 * time to enter the refrigerator.  Start with an initial
+@@ -112,7 +112,7 @@ static int try_to_freeze_tasks(bool user_only)
+ 			elapsed_msecs % 1000);
+ 	}
+ 
+-	return todo ? -EBUSY : 0;
++	return todo || wakeup ? -EBUSY : 0;
+ }
+ 
+ /**
+@@ -136,7 +136,6 @@ int freeze_processes(void)
+ 	if (!pm_freezing)
+ 		atomic_inc(&system_freezing_cnt);
+ 
+-	pm_wakeup_clear(true);
+ 	pr_info("Freezing user space processes ... ");
+ 	pm_freezing = true;
+ 	error = try_to_freeze_tasks(true);
+diff --git a/kernel/power/suspend.c b/kernel/power/suspend.c
+index 0c0815ca3..4607dd3a6 100644
+--- a/kernel/power/suspend.c
++++ b/kernel/power/suspend.c
+@@ -572,6 +572,7 @@ static int enter_state(suspend_state_t state)
+ 	if (!mutex_trylock(&pm_mutex))
+ 		return -EBUSY;
+ 
++	pm_wakeup_clear(true);
+ 	if (state == PM_SUSPEND_TO_IDLE)
+ 		s2idle_begin();
+ 
