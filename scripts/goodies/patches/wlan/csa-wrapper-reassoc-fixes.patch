@@ -1,0 +1,77 @@
+qcacld-3.0: bound the CSA wrapper walk and the reassoc reject free
+
+Backport CLO qcacld-3.0 ef839810 and 2ef5cda3. wma_parse_ch_switch_wrapper_ie()
+used uint8_t lengths and subtracted a sub-element length before checking it, so
+a Channel Switch Wrapper from the AP could wrap the counter and walk past the
+20-byte cswrap_ie_extended array of the CSA event. Cap the walk to that array,
+stop when a sub-element does not fit, and require a complete wide bandwidth
+sub-element. lim_process_assoc_rsp_frame() stores the reassoc response in the
+session before two failure paths that free it, leaving limAssocResponseData
+dangling for the next deauth, disassoc or session delete; clear it first.
+
+---
+diff --git a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_assoc_rsp_frame.c b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_assoc_rsp_frame.c
+index 0c02b3eb2..99d147301 100644
+--- a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_assoc_rsp_frame.c
++++ b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_assoc_rsp_frame.c
+@@ -1161,6 +1161,9 @@ lim_process_assoc_rsp_frame(struct mac_context *mac_ctx,
+ 	qdf_mem_free(beacon);
+ 	qdf_mem_free(assoc_rsp->sha384_ft_subelem.gtk);
+ 	qdf_mem_free(assoc_rsp->sha384_ft_subelem.igtk);
++	/* The reassoc path stored assoc_rsp in the session before failing */
++	if (session_entry->limAssocResponseData == assoc_rsp)
++		session_entry->limAssocResponseData = NULL;
+ 	qdf_mem_free(assoc_rsp);
+ 	return;
+ }
+diff --git a/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c b/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c
+index b689169a2..21d8f2117 100644
+--- a/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c
++++ b/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c
+@@ -1101,9 +1101,10 @@ int wma_unified_csa_offload_enable(tp_wma_handle wma, uint8_t vdev_id)
+ #endif /* WLAN_POWER_MANAGEMENT_OFFLOAD */
+ 
+ static uint8_t *
+-wma_parse_ch_switch_wrapper_ie(uint8_t *ch_wr_ie, uint8_t sub_ele_id)
++wma_parse_ch_switch_wrapper_ie(uint8_t *ch_wr_ie, uint8_t sub_ele_id,
++			       uint16_t buf_len)
+ {
+-	uint8_t len = 0, sub_ele_len = 0;
++	uint16_t len = 0, sub_ele_len = 0;
+ 	struct ie_header *ele;
+ 
+ 	ele = (struct ie_header *)ch_wr_ie;
+@@ -1111,11 +1112,19 @@ wma_parse_ch_switch_wrapper_ie(uint8_t *ch_wr_ie, uint8_t sub_ele_id)
+ 	    ele->ie_len == 0)
+ 		return NULL;
+ 
++	/* The IE length comes from the air; walk only what the event holds */
+ 	len = ele->ie_len;
++	if (len > buf_len - sizeof(struct ie_header))
++		len = buf_len - sizeof(struct ie_header);
+ 	ele = (struct ie_header *)(ch_wr_ie + sizeof(struct ie_header));
+ 
+-	while (len > 0) {
++	while (len >= sizeof(struct ie_header)) {
+ 		sub_ele_len = sizeof(struct ie_header) + ele->ie_len;
++		if (sub_ele_len > len) {
++			WMA_LOGD("invalid sub element len :%d id:%d ie len:%d",
++				 sub_ele_len, ele->ie_id, len);
++			return NULL;
++		}
+ 		len -= sub_ele_len;
+ 		if (ele->ie_id == sub_ele_id)
+ 			return (uint8_t *)ele;
+@@ -1221,8 +1230,10 @@ int wma_csa_offload_handler(void *handle, uint8_t *event, uint32_t len)
+ 		wb_ie = (struct ieee80211_ie_wide_bw_switch *)
+ 				wma_parse_ch_switch_wrapper_ie(
+ 				(uint8_t *)&csa_event->cswrap_ie_extended,
+-				WLAN_ELEMID_WIDE_BAND_CHAN_SWITCH);
+-		if (wb_ie) {
++				WLAN_ELEMID_WIDE_BAND_CHAN_SWITCH,
++				sizeof(csa_event->cswrap_ie_extended));
++		if (wb_ie && wb_ie->elem_len >= sizeof(*wb_ie) -
++				sizeof(struct ie_header)) {
+ 			csa_offload_event->new_ch_width = wb_ie->new_ch_width;
+ 			csa_offload_event->new_ch_freq_seg1 =
+ 						wb_ie->new_ch_freq_seg1;
