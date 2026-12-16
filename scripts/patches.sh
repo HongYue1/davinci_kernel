@@ -277,6 +277,9 @@ echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $MAIN_DEFCONFIG
 # ARMv8 CRC32/PMULL crc32 + crc32c: f2fs and ext4 metadata checksums go through
 # the crypto API, generic table code otherwise
 echo "CONFIG_CRYPTO_CRC32_ARM64_CE=y" >> $MAIN_DEFCONFIG
+# NEON ChaCha20 for IPsec rfc7539esp(chacha20,poly1305) (Android IKEv2 VPN);
+# the generic C version is used otherwise
+echo "CONFIG_CRYPTO_CHACHA20_NEON=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_LZ4=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_F2FS_FS_LZO=y" >> $MAIN_DEFCONFIG
 # zram: offer zstd (lib/zstd already linked via F2FS_FS_ZSTD); lz4 stays default
