@@ -52,6 +52,8 @@ fi
 # CAKE qdisc (v6.1 backport for 4.14)
 echo "-- Applying CAKE patch..."
 apply_patches "scripts/goodies/patches/cake/cake.patch"
+# linux-6.1.y sch_cake fixes the backport predates (host count OOB, qlen accounting)
+apply_patches "scripts/goodies/patches/cake/cake-6.1y-fixes.patch"
 
 # xt_IDLETIMER (netd radio-idle rules on every rx/tx packet): push the timer out
 # at most once per jiffy instead of lock + clock read + mod_timer per packet
