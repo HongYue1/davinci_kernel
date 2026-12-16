@@ -74,6 +74,9 @@ sections below. Small changes are listed too, with their (small) numbers.
 - **Memory-latency governor reads its CPU counters in parallel** instead of
   one blocking cross-CPU call per counter; that path was about 1.7% of kernel
   CPU time while scrolling.
+- **Faster `/proc/<pid>/maps`** (Sultan Alsawaf): the line headers are built
+  with table lookups instead of formatted printing; games and profilers read
+  these files with thousands of lines several times a second.
 
 ## GPU and display
 
@@ -102,6 +105,11 @@ sections below. Small changes are listed too, with their (small) numbers.
   crDroid, PixelOS and Sultan's kernels.
 - **GPU memory freed off the real-time GPU thread** (Pixel 4a change, ported):
   freeing a killed app's GPU memory no longer competes with frame work.
+- **GPU dispatcher at the display threads' priority** (real-time 16 instead
+  of 2, as in PixelOS and Sultan's kernels): finished GPU work is retired and
+  its fences signalled sooner when the CPUs are busy.
+- **Display plane QoS registers written only when they change** (Pixel 4a
+  change; PixelOS had it), instead of on every plane update.
 
 ## Memory and zram
 
@@ -124,6 +132,14 @@ sections below. Small changes are listed too, with their (small) numbers.
   12 KB; every TCP socket is 64 bytes smaller (BBR3 needs less private space
   than the old BBR2 size); camera code is 131 KB smaller with its debug
   prints compiled out.
+- **More free RAM, part 2**: the GPU crash-dump buffers (a 2 MB block taken
+  at boot plus about 450 KB of GPU memory, for a dump only root could read)
+  are gone on LineageOS and DerpFest, as on crDroid and PixelOS; the Wi-Fi
+  driver's netlink logging service and its 532 KB log pool are off (the same
+  lines still reach dmesg).
+- **Page allocator lock held for shorter stretches** (Sultan Alsawaf; PixelOS
+  had it): refilling a per-CPU page list lets go of the zone lock between
+  pages when another CPU waits for it.
 - **zram swap-in fix** (CVE-2024-26759): two threads faulting the same
   swapped page could map a stale copy.
 - **zram keeps its fast swap-in path when a writeback device is set** (the
@@ -198,7 +214,10 @@ sections below. Small changes are listed too, with their (small) numbers.
   an unused CAF socket-event notifier no longer runs on every socket call.
 - **Wi-Fi fixes**: a WoW wake for roam pre-authentication now takes its
   wakelock; a SAP association confirm no longer uses an uninitialised
-  session id. Mobile data (rmnet): safe link changes and IPv6 header parsing.
+  session id; with the hotspot on, scans and suspend now wait while a client
+  is still connecting (the driver skipped the last interface in its check);
+  the max transmit power lookup reads the right table entry. Mobile data
+  (rmnet): safe link changes and IPv6 header parsing.
 
 ## Battery and power
 
@@ -218,6 +237,13 @@ sections below. Small changes are listed too, with their (small) numbers.
 - **No spurious wakeups on cgroup moves**: every move of a thread between
   cgroups (Android does this on every app state change) woke the thread;
   now it stays asleep (upstream fix).
+- **GPU temperature zone polled once a second while cool**: the virtual GPU
+  sensor cannot raise interrupts, so it was polled every 100 ms whenever the
+  phone was awake (about ten wakeups a second). Within 15 C of a trip the
+  normal rate comes back. With that zone not polled at all, an idle home
+  screen had 38% fewer timer interrupts and 41% fewer rescheduling IPIs.
+- **Wi-Fi, storage and rotator suspend and resume in parallel** (as on the
+  Pixel 4a and crDroid) instead of one after another on every system suspend.
 - **Deep-sleep counters readable** (`/sys/power/system_sleep/stats`), for
   battery measurements.
 
@@ -235,6 +261,12 @@ sections below. Small changes are listed too, with their (small) numbers.
   failed read, PSI poll use-after-free, camera ioctls that ignored failed user
   copies, wrong batch check in RPMh, the PixelOS I2C error check, a lock for
   the Baseband-guard allow-list, strace under the cgroup v2 freezer.
+- **GPU driver hardening**: a GPU buffer can be mapped only by the process
+  that opened the GPU, a race in buffer mapping on a freed entry is closed,
+  and the GPU-fault dump parser checks its bounds and depth.
+- **Audio amplifier device bounds checks** (tfa98xx: a stack overflow
+  reachable by root), and the Droidspaces container option no longer builds
+  a bare nf_tables core nothing can use.
 - **ChaCha20 NEON** for ChaCha20-Poly1305 IPsec/IKEv2 VPNs.
 - The GPU driver's "process owns this handle" check is kept and described
   correctly (hardening; the real CVE-2021-1905 fix was already there).
