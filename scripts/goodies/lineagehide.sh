@@ -12,6 +12,14 @@ echo "-- Setting up Lineage_Hide kernel patches..."
 LINEAGE_HIDE_RAW="$(raw_url 3515615107/Lineage_Hide "$LINEAGE_HIDE_REF" scripts/patch/add_sus_lineage_hide.sh)"
 run_remote lineage-hide "$LINEAGE_HIDE_RAW" "$PWD"
 
+# KernelSU SELinux hide: refuse the privileged-context probes apps use to
+# detect root through /sys/fs/selinux (adbroot, shell+su, fsck_untrusted) and
+# keep the KernelSU version free of the -dirty suffix. Needs the KernelSU
+# tree, so it runs after kernelsu.sh (goodies.sh order).
+echo "-- Hardening the KernelSU SELinux hide against app probes..."
+LINEAGE_HIDE_SELINUX_RAW="$(raw_url 3515615107/Lineage_Hide "$LINEAGE_HIDE_REF" scripts/patch/aosp_selinux_hide.sh)"
+run_remote lineage-hide-selinux "$LINEAGE_HIDE_SELINUX_RAW" "$PWD"
+
 # Taint hide: /proc/sys/kernel/tainted reads 0 (writes still add taint;
 # oops/dmesg keep the real flags). Used to sit unlabeled inside the MGLRU
 # patch (LOS/crDroid only); now explicit and applied on every ROM.
