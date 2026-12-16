@@ -73,6 +73,12 @@ apply_patches "scripts/goodies/patches/net/idletimer-once-per-jiffy.patch"
 # bb3d0b8bf5be; sch_fq.c is the same on all 4 ROMs)
 echo "-- Applying sch_fq pacing status fix..."
 apply_patches "scripts/goodies/patches/net/fq-pacing-status.patch"
+# IPv6 routing: the trees carry a v4.18-level fib6_info backport without the
+# upstream fixes that followed it (per-route percpu/metrics/lwtstate leaks,
+# rt->from races and NULL derefs, ip6_route_mpath_notify UAF, siphash for the
+# exception table). Same files on all 4 ROMs.
+echo "-- Applying IPv6 fib6_info route fixes..."
+apply_patches "scripts/goodies/patches/net/ipv6-fib6-fixes.patch"
 
 # Blind cross-app uid liveness oracle (aerath-stuff/fgetpriority port)
 echo "-- Applying fgetpriority patch..."
