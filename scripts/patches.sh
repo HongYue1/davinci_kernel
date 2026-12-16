@@ -451,6 +451,13 @@ if [ "$ROM_IMPORT" = "pixelos" ]; then
     apply_patches "scripts/goodies/patches/i2c/geni-err-pixelos.patch"
 fi
 
+# qrwlock: the ROMs carry the v4.15 qrwlock rework without its v5.12 stable
+# fix: a writer took the lock with a relaxed cmpxchg after an acquire load,
+# so on arm64 its critical section could read before it owned the lock
+# (upstream 84a24bf8c52e). Same code on all ROMs.
+echo "-- Applying qrwlock write lock ordering fix..."
+apply_patches "scripts/goodies/patches/kernel/qrwlock-write-ordering.patch"
+
 # tfa98xx speaker amp misc devices: bound the profile name and RPC sizes,
 # fail cleanly on copy errors. crDroid has an LF copy of the file.
 echo "-- Applying tfa98xx misc device bounds..."
