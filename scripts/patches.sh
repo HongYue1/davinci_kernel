@@ -159,6 +159,24 @@ fi
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
+# Small GPU/display fixes, same code on all ROMs: the dsi doze_mode sysfs read
+# returned an uninitialized stack value with the panel off, and kgsl's
+# MAP_USER_MEM aligned 64K..1M buffers to 64 bytes (SZ_64 typo for SZ_64K),
+# so they could not use 64K GPU SMMU pages.
+echo "-- Applying display/doze-mode-init and kgsl-map-align..."
+apply_patches "scripts/goodies/patches/display/doze-mode-init/common.patch"
+apply_patches "scripts/goodies/patches/kgsl-map-align/common.patch"
+
+# Display: recycle the atomic state allocations (state, CRTC/plane/connector
+# arrays and the commit work, ~2 KB) through a lock-less list instead of
+# kzalloc/kfree on every commit, and end the commit (waking the next one)
+# before the old state is put (Sultan Alsawaf's floral 92b8147b5894). crDroid
+# carries the older commit-cleanup offload instead, so it is skipped there.
+if [ "$ROM_IMPORT" != "crdroid" ]; then
+    echo "-- Applying display/atomic-recycle..."
+    apply_patches "scripts/goodies/patches/display/atomic-recycle/common.patch"
+fi
+
 # Display: drop the sde encoder's 300 us CPU_DMA_LATENCY vote on CPU0-1 (held
 # them in WFI for every frame stream); PixelOS and crDroid ship without it.
 if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
