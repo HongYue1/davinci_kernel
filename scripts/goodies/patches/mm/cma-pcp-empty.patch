@@ -1,0 +1,37 @@
+Subject: [PATCH] mm: page_alloc: don't take zone->lock to refill an empty CMA pcp list
+
+CAF's CMA pcp list makes every __GFP_CMA order-0 allocation (anonymous
+page faults via alloc_zeroed_user_highpage_movable(), zram) try
+pcp->lists[MIGRATE_CMA] first. When that list is empty, rmqueue_bulk()
+takes zone->lock with IRQs off, finds no CMA page and returns 0, and only
+then the MOVABLE pcp list is used. In a zone without CMA pageblocks
+(ZONE_NORMAL here), in a zone whose CMA is used up, or during
+alloc_contig_range(), the CMA list stays empty, so every anonymous fault
+takes zone->lock once although its page comes from a full pcp list.
+
+Skip the refill when the zone has no free CMA pages, read without the
+lock from the same counter the watermark checks use, or while
+alloc_contig_range() runs on the zone.
+
+---
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -2479,6 +2479,18 @@ static struct list_head *get_populated_pcp_list(struct zone *zone,
+ 	struct list_head *list = &pcp->lists[migratetype];
+ 
+ 	if (list_empty(list)) {
++		/*
++		 * Every __GFP_CMA allocation (anonymous faults, zram) tries the
++		 * CMA list first. In a zone without CMA pageblocks, or once its
++		 * CMA is used up, don't take zone->lock with IRQs off only to
++		 * find no CMA page: the counter is the one the watermark checks
++		 * read without the lock.
++		 */
++		if (is_migrate_cma(migratetype) &&
++		    (READ_ONCE(zone->cma_alloc) ||
++		     !zone_page_state(zone, NR_FREE_CMA_PAGES)))
++			return NULL;
++
+ 		pcp->count += rmqueue_bulk(zone, order,
+ 				pcp->batch, list,
+ 				migratetype, cold);
