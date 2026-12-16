@@ -219,6 +219,12 @@ fi
 # written-back slots wait in ->rw_page() instead of dropping the swap fast path
 echo "-- Applying zram synchronous backing-device reads..."
 apply_patches "scripts/goodies/patches/mm/zram-wb-sync.patch"
+# order-3 pageblocks instead of MAX_ORDER-1 without hugetlb pages: shorter
+# zone->lock walks (Sultan Alsawaf's floral kernel; PixelOS has it)
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying smaller pageblock order..."
+    apply_patches "scripts/goodies/patches/mm/pageblock-order.patch"
+fi
 
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
