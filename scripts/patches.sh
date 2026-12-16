@@ -173,7 +173,6 @@ case "$ROM_IMPORT" in
         echo "-- Applying 32-bit vDSO patch..."
         apply_patches "scripts/goodies/patches/vdso/crdroid.patch" ;;
 esac
-
 # CAF CMA pcp list: every anonymous fault tried to refill the (empty) CMA list
 # under zone->lock first, in zones without free CMA too; skip that (all 4 ROMs)
 echo "-- Applying CMA pcp refill skip..."
@@ -186,6 +185,10 @@ if [ "$ROM_IMPORT" = "pixelos" ]; then
 else
     apply_patches "scripts/goodies/patches/mm/swapin-race.patch"
 fi
+# zram with a backing device (Android idle writeback) stays synchronous: reads of
+# written-back slots wait in ->rw_page() instead of dropping the swap fast path
+echo "-- Applying zram synchronous backing-device reads..."
+apply_patches "scripts/goodies/patches/mm/zram-wb-sync.patch"
 
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
@@ -428,11 +431,6 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/ufs/pm-qos-count.patch" ;;
 esac
 
-# msm_bus: a failed msm_bus_scale_register() returned the freed handle instead
-# of NULL (use after free on the next vote). Same code on all 4 ROMs.
-echo "-- Applying msm_bus registration fix..."
-apply_patches "scripts/goodies/patches/msm_bus/register-adhoc-uaf.patch"
-
 # RPM/RPMh sleep stats (/sys/power/system_sleep/stats, /sys/power/rpmh_stats/master_stats):
 # SoC deep-sleep (AOSD/CXSD) counters for battery tests. The driver only uses sysfs,
 # but its Kconfig depends on DEBUG_FS, which Android builds turn off.
@@ -444,6 +442,10 @@ echo "CONFIG_QTI_RPM_STATS_LOG=y" >> $MAIN_DEFCONFIG
 # offset (the loop added the next set's size). Same rpmh.c on all 4 ROMs.
 echo "-- Applying rpmh batch check fix..."
 apply_patches "scripts/goodies/patches/rpmh/batch-complete-check.patch"
+# msm_bus: a failed msm_bus_scale_register() returned the freed handle instead
+# of NULL (use after free on the next vote). Same code on all 4 ROMs.
+echo "-- Applying msm_bus registration fix..."
+apply_patches "scripts/goodies/patches/msm_bus/register-adhoc-uaf.patch"
 # qca-wifi-host-cmn: with pktlog compiled out (REMOVE_PKT_LOG), post no rx
 # buffers on the Adrastea pktlog copy engine (CE11): 511 skbs (~1.3 MB) and
 # their SMMU mappings were held for a pipe that never receives anything.
