@@ -1,0 +1,67 @@
+Subject: [PATCH] qcacld-3.0: do not copy every cloned tx skb
+
+hdd_skb_orphan() ran skb_unshare() on every tx skb that is not
+orphaned. TCP transmits clones of its write-queue skbs, so that was a
+full skb_copy() of every TCP packet; with TSO enabled each GSO skb (up to
+64 KB in page frags) became a linear high-order GFP_ATOMIC allocation
+plus a memcpy, and the packet was dropped when the allocation failed.
+Freeing the clone also released its socket accounting at once, so TCP
+small queues never throttled Wi-Fi uploads.
+
+Keep that accounting behaviour (skb_orphan(), as the driver's own
+orphan mode does) and copy only the linear header when it is shared
+(skb_cow_head()): the tx path writes nothing but the header (broadcast
+EAPOL destination fixup). Skbs that are not clones are untouched, as
+skb_unshare() left them.
+
+---
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_softap_tx_rx.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_softap_tx_rx.c
+@@ -199,8 +199,20 @@ static inline struct sk_buff *hdd_skb_or
+ 	if (need_orphan) {
+ 		skb_orphan(skb);
+ 		++adapter->hdd_stats.tx_rx_stats.tx_orphaned;
+-	} else
+-		skb = skb_unshare(skb, GFP_ATOMIC);
++	} else if (skb_cloned(skb)) {
++		/*
++		 * A clone (every TCP segment): skb_unshare() copied the whole
++		 * skb (a 64 KB linear GFP_ATOMIC allocation per TSO skb) and
++		 * freed the clone, which released its socket accounting.
++		 * Release it the same way, but copy only the linear header
++		 * if it is shared: the payload is never written here.
++		 */
++		skb_orphan(skb);
++		if (skb_cow_head(skb, 0)) {
++			kfree_skb(skb);
++			skb = NULL;
++		}
++	}
+ 
+ 	return skb;
+ }
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_tx_rx.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_tx_rx.c
+@@ -269,8 +269,20 @@ static inline struct sk_buff *hdd_skb_or
+ 	if (need_orphan) {
+ 		skb_orphan(skb);
+ 		++adapter->hdd_stats.tx_rx_stats.tx_orphaned;
+-	} else
+-		skb = skb_unshare(skb, GFP_ATOMIC);
++	} else if (skb_cloned(skb)) {
++		/*
++		 * A clone (every TCP segment): skb_unshare() copied the whole
++		 * skb (a 64 KB linear GFP_ATOMIC allocation per TSO skb) and
++		 * freed the clone, which released its socket accounting.
++		 * Release it the same way, but copy only the linear header
++		 * if it is shared: the payload is never written here.
++		 */
++		skb_orphan(skb);
++		if (skb_cow_head(skb, 0)) {
++			kfree_skb(skb);
++			skb = NULL;
++		}
++	}
+ 
+ 	return skb;
+ }
