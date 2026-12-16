@@ -1,0 +1,19 @@
+diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
+index d972b6a..48590e5 100644
+--- a/kernel/sched/cpufreq_schedutil.c
++++ b/kernel/sched/cpufreq_schedutil.c
+@@ -131,6 +131,14 @@ static bool sugov_up_down_rate_limit(struct sugov_policy *sg_policy, u64 time,
+ {
+ 	s64 delta_ns;
+ 
++	/*
++	 * next_freq is UINT_MAX after a policy limits change (and at start):
++	 * that update is forced, so it must not be treated as a frequency
++	 * decrease and held back by down_rate_limit_us.
++	 */
++	if (unlikely(sg_policy->next_freq == UINT_MAX))
++		return false;
++
+ 	delta_ns = time - sg_policy->last_freq_update_time;
+ 
+ 	if (next_freq > sg_policy->next_freq &&
