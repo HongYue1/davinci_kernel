@@ -437,6 +437,12 @@ echo "CONFIG_QTI_RPM_STATS_LOG=y" >> $MAIN_DEFCONFIG
 # offset (the loop added the next set's size). Same rpmh.c on all 4 ROMs.
 echo "-- Applying rpmh batch check fix..."
 apply_patches "scripts/goodies/patches/rpmh/batch-complete-check.patch"
+# qca-wifi-host-cmn: with pktlog compiled out (REMOVE_PKT_LOG), post no rx
+# buffers on the Adrastea pktlog copy engine (CE11): 511 skbs (~1.3 MB) and
+# their SMMU mappings were held for a pipe that never receives anything.
+# Same file on all ROMs; a no-op where pktlog is still built.
+echo "-- Applying qca-wifi-host-cmn CE11 rx buffer trim..."
+apply_patches "scripts/goodies/patches/wlan/ce11-no-pktlog-bufs.patch"
 
 # f2fs: a directory xattr write (each mkdir's SELinux label) made the next fsync()
 # of any file a full checkpoint; upstream aaf8c0b9 checkpoints only when the

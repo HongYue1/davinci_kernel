@@ -1,0 +1,42 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] qca-wifi-host-cmn: post no rx buffers on the pktlog CE without pktlog
+
+The Adrastea host CE table gives copy engine 11 (target->host packet
+log) 512 receive entries of 2048 bytes, and HIF posts receive buffers on
+every pipe that has entries, used or not: 511 skbs (~1.3 MB) and as many
+SMMU mappings stay allocated while Wi-Fi is on. With REMOVE_PKT_LOG the
+packet-log service is never connected and the firmware never sends on
+CE11 (its interrupt count stays 0). Use CAF's own "nopktlog" settings for
+CE11 in that case: no host receive entries, interrupts disabled on both
+sides. CE0-CE10 are unchanged.
+
+---
+diff --git a/drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_assignment.h b/drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_assignment.h
+--- a/drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_assignment.h
++++ b/drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_assignment.h
+@@ -854,7 +854,12 @@ static struct CE_attr host_ce_config_wlan_adrastea[] = {
+ 	/* target->host HTT */
+ 	{ /* CE10 */ CE_ATTR_FLAGS, 0, 0,  2048, 512, NULL,},
+ 	/* target -> host PKTLOG */
++#ifdef REMOVE_PKT_LOG
++	/* no pktlog in this build: post no rx buffers on its pipe */
++	{ /* CE11 */ (CE_ATTR_FLAGS | CE_ATTR_DISABLE_INTR), 0, 0, 2048, 0, NULL,},
++#else
+ 	{ /* CE11 */ CE_ATTR_FLAGS, 0, 0, 2048, 512, NULL,},
++#endif
+ };
+ 
+ static struct CE_pipe_config
+@@ -918,7 +923,12 @@ static struct CE_pipe_config target_ce_config_wlan_adrastea[] = {
+ 	/* CE10 target->host HTT */
+ 	{ /* CE10 */ 10, PIPEDIR_IN,  32, 2048, CE_ATTR_FLAGS, 0,},
+ 	/* Target -> host PKTLOG */
++#ifdef REMOVE_PKT_LOG
++	{ /* CE11 */ 11, PIPEDIR_IN,  32, 2048,
++		(CE_ATTR_FLAGS | CE_ATTR_DISABLE_INTR), 0,},
++#else
+ 	{ /* CE11 */ 11, PIPEDIR_IN,  32, 2048, CE_ATTR_FLAGS, 0,},
++#endif
+ };
+ 
+ #define QCN_9000_CE_COUNT 6
