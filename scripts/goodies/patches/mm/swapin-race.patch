@@ -1,0 +1,128 @@
+Subject: [PATCH] mm/swap: fix race when skipping swapcache
+
+Backport of upstream 13ddaf26be32 (CVE-2024-26759) to the Android 4.14
+SWP_SYNCHRONOUS_IO swap-in path (zram), with the follow-up 01626a182302
+("mm: avoid unconditional one-tick sleep when swapcache_prepare fails").
+
+When skipping the swap cache, two threads that swap in the same entry at
+the same time get different pages A and B. If one thread maps B, frees
+the entry, and B is swapped out again to the same entry before the other
+thread takes the page table lock, pte_same() still passes and the other
+thread maps the stale page A: data corruption.
+
+Pin the entry with SWAP_HAS_CACHE (swapcache_prepare()) before reading it
+and drop the pin after the page table lock is released. A thread that
+finds the entry pinned waits on a waitqueue (at most one tick) that the
+pin holder wakes when it drops the pin, then retries the fault.
+
+---
+diff --git a/include/linux/swap.h b/include/linux/swap.h
+index 877621f6b..9350ef815 100644
+--- a/include/linux/swap.h
++++ b/include/linux/swap.h
+@@ -457,6 +457,7 @@ extern int add_swap_count_continuation(swp_entry_t, gfp_t);
+ extern void swap_shmem_alloc(swp_entry_t);
+ extern int swap_duplicate(swp_entry_t);
+ extern int swapcache_prepare(swp_entry_t);
++extern void swapcache_clear(swp_entry_t);
+ extern void swap_free(swp_entry_t);
+ extern void swapcache_free_entries(swp_entry_t *entries, int n);
+ extern int free_swap_and_cache(swp_entry_t);
+@@ -510,6 +511,10 @@ static inline void show_swap_cache_info(void)
+ #define free_swap_and_cache(e) ({(is_migration_entry(e) || is_device_private_entry(e));})
+ #define swapcache_prepare(e) ({(is_migration_entry(e) || is_device_private_entry(e));})
+ 
++static inline void swapcache_clear(swp_entry_t entry)
++{
++}
++
+ static inline int add_swap_count_continuation(swp_entry_t swp, gfp_t gfp_mask)
+ {
+ 	return 0;
+diff --git a/mm/memory.c b/mm/memory.c
+index 5cab67010..34b8b1ab0 100644
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -2740,6 +2740,10 @@ int do_swap_page(struct vm_fault *vmf)
+ 	swp_entry_t entry;
+ 	struct swap_info_struct *si;
+ 	bool skip_swapcache = false;
++	bool need_clear_cache = false;
++	/* faults waiting for another thread's skip-swapcache swap-in */
++	static DECLARE_WAIT_QUEUE_HEAD(swapcache_wq);
++	DECLARE_WAITQUEUE(wait, current);
+ 	pte_t pte;
+ 	int locked;
+ 	int exclusive = 0;
+@@ -2790,6 +2794,26 @@ int do_swap_page(struct vm_fault *vmf)
+ 
+ 	if (!page) {
+ 		if (skip_swapcache) {
++			/*
++			 * Prevent parallel swapin from proceeding with
++			 * the cache flag. Otherwise, another thread may
++			 * finish swapin first, free the entry, and swapout
++			 * reusing the same entry. It's undetectable as
++			 * pte_same() returns true due to entry reuse.
++			 */
++			if (swapcache_prepare(entry)) {
++				/*
++				 * Relax a bit to prevent rapid repeated page
++				 * faults; the pin holder wakes us when done.
++				 */
++				delayacct_clear_flag(DELAYACCT_PF_SWAPIN);
++				add_wait_queue(&swapcache_wq, &wait);
++				schedule_timeout_uninterruptible(1);
++				remove_wait_queue(&swapcache_wq, &wait);
++				goto out;
++			}
++			need_clear_cache = true;
++
+ 			page = alloc_page_vma(GFP_HIGHUSER_MOVABLE, vma,
+ 							vmf->address);
+ 			if (page) {
+@@ -2943,6 +2967,12 @@ int do_swap_page(struct vm_fault *vmf)
+ unlock:
+ 	pte_unmap_unlock(vmf->pte, vmf->ptl);
+ out:
++	/* Clear the swap cache pin for direct swapin after PTL unlock */
++	if (need_clear_cache) {
++		swapcache_clear(entry);
++		if (waitqueue_active(&swapcache_wq))
++			wake_up(&swapcache_wq);
++	}
+ 	return ret;
+ out_nomap:
+ 	mem_cgroup_cancel_charge(page, memcg, false);
+@@ -2955,6 +2985,11 @@ int do_swap_page(struct vm_fault *vmf)
+ 		unlock_page(swapcache);
+ 		put_page(swapcache);
+ 	}
++	if (need_clear_cache) {
++		swapcache_clear(entry);
++		if (waitqueue_active(&swapcache_wq))
++			wake_up(&swapcache_wq);
++	}
+ 	return ret;
+ }
+ 
+diff --git a/mm/swapfile.c b/mm/swapfile.c
+index 413036ac4..8dc616197 100644
+--- a/mm/swapfile.c
++++ b/mm/swapfile.c
+@@ -1219,6 +1219,15 @@ static void swapcache_free(swp_entry_t entry)
+ 	}
+ }
+ 
++/*
++ * Drop the SWAP_HAS_CACHE pin that do_swap_page() takes with
++ * swapcache_prepare() while it swaps a page in without the swap cache.
++ */
++void swapcache_clear(swp_entry_t entry)
++{
++	swapcache_free(entry);
++}
++
+ #ifdef CONFIG_THP_SWAP
+ static void swapcache_free_cluster(swp_entry_t entry)
+ {

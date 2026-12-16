@@ -126,6 +126,15 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/vdso/crdroid.patch" ;;
 esac
 
+# zram swap-in without the swap cache: pin the entry so two threads cannot map a
+# stale page (upstream 13ddaf26be32, CVE-2024-26759); PixelOS has SPF labels
+echo "-- Applying skip-swapcache swap-in race fix..."
+if [ "$ROM_IMPORT" = "pixelos" ]; then
+    apply_patches "scripts/goodies/patches/mm/swapin-race-pixelos.patch"
+else
+    apply_patches "scripts/goodies/patches/mm/swapin-race.patch"
+fi
+
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
