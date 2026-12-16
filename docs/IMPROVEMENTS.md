@@ -8,6 +8,34 @@ is more speed without paying for it in battery life.
 Numbers below were measured on a Mi 9T running LineageOS unless noted.
 "Opt-in" means the default build does not change behaviour; you turn it on.
 
+## Stock kernel vs Nebula release vs this build
+
+One Mi 9T, LineageOS 23.2, USB power, same fixed screen brightness, every
+kernel booted twice in the order stock, release, this build, this build,
+release, stock. Each cell is the median of the two boot medians.
+"Stock" is the kernel inside the LineageOS 23.2 build (2026-12-13), "release"
+is the Nebula build of 2026-12-13.
+
+| Test | Stock | Nebula release | This build | vs stock |
+|---|---|---|---|---|
+| Settings cold launch while another app writes | 1025 ms | 1050 ms | 640 ms | -38% |
+| Camera cold launch while another app writes | 838 ms | 888 ms | 462 ms | -45% |
+| Contacts cold launch while another app writes | 56.5 ms | 56.5 ms | 41 ms | -27% |
+| Settings cold launch, idle phone | 495 ms | 484 ms | 470 ms | -5% |
+| Camera cold launch, idle phone | 416 ms | 392 ms | 386 ms | -7% |
+| Contacts cold launch, idle phone | 53 ms | 47 ms | 45.5 ms | -14% |
+| Anonymous page fault, little core | 3528 ns | 3522 ns | 2745 ns* | -22% |
+| Anonymous page fault, big core | 1762 ns | 1766 ns | 1620 ns* | -8% |
+| Page faults, 8 processes at once (per fault) | 1100 ns | 1077 ns | 940 ns* | -15% |
+| Little cores in deep idle (home screen) | 98.3% | 98.2% | 98.9% | +0.6 points |
+
+\* The page-fault rows are from one boot of the shipped build (3 rounds,
+spread under 2%): the table run had found that one tested change made
+parallel page faults slower (1270 ns), so that change was dropped before
+release and the shipped build re-measured. The launch rows did not change
+with it (Settings under writes 623 ms on the re-run).
+Frame pacing (scrolling jank) is equal on all three: p90 frame time 19 ms.
+
 ## Highlights
 
 The biggest measured differences, each measured as this kernel with and
