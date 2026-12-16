@@ -1,0 +1,24 @@
+sched/psi: Fix use-after-free in ep_remove_wait_queue()
+
+Backport of upstream c2dbe32d5db5 (Munehisa Kamata, v6.2): psi_trigger_destroy() only woke the pollers and then freed the trigger, so an epoll watching a cgroup pressure trigger kept an entry on the freed waitqueue when the cgroup was removed. wake_up_pollfree() makes epoll drop it; the synchronize_rcu() before kfree() already provides the RCU delay it needs. Same code on all four ROMs (TODO #183).
+
+---
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index 0cdbef0a7..6ef355aa4 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -1097,10 +1097,11 @@ void psi_trigger_destroy(struct psi_trigger *t)
+ 
+ 	group = t->group;
+ 	/*
+-	 * Wakeup waiters to stop polling. Can happen if cgroup is deleted
+-	 * from under a polling process.
++	 * Wakeup waiters to stop polling and clear the queue to prevent it from
++	 * being accessed later. Can happen if cgroup is deleted from under a
++	 * polling process.
+ 	 */
+-	wake_up_interruptible(&t->event_wait);
++	wake_up_pollfree(&t->event_wait);
+ 
+ 	mutex_lock(&group->trigger_lock);
+ 
