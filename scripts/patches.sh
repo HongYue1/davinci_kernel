@@ -93,7 +93,10 @@ echo "-- Applying schedutil iowait boost cap patch..."
 apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 
 # No WALT pred-load rq lock in try_to_wake_up(), lpm idle event log off by
-# default (lpm_levels.debug_events=1 turns it back on). PixelOS has both.
+# default (lpm_levels.debug_events=1 turns it back on), and no sched_avg.c
+# nr_running sums on every enqueue/dequeue (only WALT/core_ctl read them;
+# without them the lpm_levels.bias_hyst knob has no effect, as on PixelOS).
+# PixelOS has all three.
 if [ "$ROM_IMPORT" != "pixelos" ]; then
     echo "-- Applying wakeup/idle path overhead patch..."
     apply_patches "scripts/goodies/patches/sched-overhead/$ROM_IMPORT.patch"

@@ -18,3 +18,34 @@ index 5000b3dec..9c30bea94 100644
  	return success;
  }
  
+diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
+index 020978d..4c9420d 100644
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -19,7 +19,11 @@ endif
+ obj-y += core.o loadavg.o clock.o cputime.o
+ obj-y += idle_task.o fair.o rt.o deadline.o
+ obj-y += wait.o wait_bit.o swait.o completion.o idle.o
+-obj-$(CONFIG_SMP) += cpupri.o cpudeadline.o topology.o stop_task.o sched_avg.o
++obj-$(CONFIG_SMP) += cpupri.o cpudeadline.o topology.o stop_task.o
++# nr_running averages: only core_ctl and WALT read them
++ifneq ($(CONFIG_SCHED_WALT)$(CONFIG_SCHED_CORE_CTL),)
++obj-$(CONFIG_SMP) += sched_avg.o
++endif
+ obj-$(CONFIG_GENERIC_ARCH_TOPOLOGY) += energy.o
+ obj-$(CONFIG_SCHED_WALT) += walt.o boost.o
+ obj-$(CONFIG_SCHED_AUTOGROUP) += autogroup.o
+diff --git a/include/linux/sched/stat.h b/include/linux/sched/stat.h
+index 05370ef..fbc247c 100644
+--- a/include/linux/sched/stat.h
++++ b/include/linux/sched/stat.h
+@@ -22,7 +22,8 @@ extern unsigned long nr_iowait(void);
+ extern unsigned long nr_iowait_cpu(int cpu);
+ extern void get_iowait_load(unsigned long *nr_waiters, unsigned long *load);
+ 
+-#ifdef CONFIG_SMP
++#if defined(CONFIG_SMP) && \
++	(defined(CONFIG_SCHED_WALT) || defined(CONFIG_SCHED_CORE_CTL))
+ extern void sched_update_nr_prod(int cpu, long delta, bool inc);
+ extern unsigned int sched_get_cpu_util(int cpu);
+ extern u64 sched_get_cpu_last_busy_time(int cpu);
