@@ -1,0 +1,25 @@
+cgroup: freezer: don't change task and cgroups status unnecessarily
+
+Backport of upstream 742e8cd3e1ba ("cgroup: freezer: don't change task and cgroups status unnecessarily", Honglei Wang, v5.10) to the cgroup v2 freezer backport of the 4.14 trees: cgroup_freezer_migrate_task() runs for every task migration on every hierarchy and, with no freezing involved, still ended in cgroup_freeze_task(task, false), i.e. wake_up_process() on the moved thread. Android moves threads between cpuset/schedtune groups on every process state change, so each moved thread got a spurious wakeup. Return early when neither cgroup is freezing and the task is not frozen.
+
+---
+diff --git a/kernel/cgroup/freezer.c b/kernel/cgroup/freezer.c
+index 3bfbb3c8b..aec0aad5d 100644
+--- a/kernel/cgroup/freezer.c
++++ b/kernel/cgroup/freezer.c
+@@ -236,6 +236,15 @@ void cgroup_freezer_migrate_task(struct task_struct *task,
+ 	if (task->flags & PF_KTHREAD)
+ 		return;
+ 
++	/*
++	 * It's not necessary to do changes if both of the src and dst cgroups
++	 * are not freezing and task is not frozen.
++	 */
++	if (!test_bit(CGRP_FREEZE, &src->flags) &&
++	    !test_bit(CGRP_FREEZE, &dst->flags) &&
++	    !task->frozen)
++		return;
++
+ 	/*
+ 	 * Adjust counters of freezing and frozen tasks.
+ 	 * Note, that if the task is frozen, but the destination cgroup is not
