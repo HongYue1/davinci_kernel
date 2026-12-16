@@ -92,6 +92,10 @@ fi
 echo "-- Applying schedutil iowait boost cap patch..."
 apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 
+# PSI: wake_up_pollfree() when a polled trigger goes away (upstream c2dbe32d5db5)
+echo "-- Applying PSI trigger pollfree fix..."
+apply_patches "scripts/goodies/patches/psi/trigger-pollfree.patch"
+
 # No WALT pred-load rq lock in try_to_wake_up(), lpm idle event log off by
 # default (lpm_levels.debug_events=1 turns it back on), and no sched_avg.c
 # nr_running sums on every enqueue/dequeue (only WALT/core_ctl read them;
