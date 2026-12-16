@@ -220,6 +220,11 @@ fi
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
+# CAF taskstats2: a dump request without its FOREACH attribute dereferenced NULL
+# with genl_mutex held (all 4 ROMs)
+echo "-- Applying taskstats2 dump attribute check..."
+apply_patches "scripts/goodies/patches/kernel/taskstats2-foreach-attr.patch"
+
 # ufs-qcom PM QoS: create the knobs (pm_qos_enable, pm_qos_latency_us) and start with the vote off;
 # PixelOS and crDroid dropped UFS PM QoS from ufs-qcom altogether.
 case "$ROM_IMPORT" in
