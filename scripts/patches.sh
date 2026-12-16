@@ -217,6 +217,17 @@ else
     apply_patches "scripts/goodies/patches/dm-verity/common.patch"
 fi
 
+# icnss, UFS and SDE rotator suspend/resume run async (Pixel 4a): they no
+# longer serialise every suspend and resume. crDroid already has all three.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying async suspend/resume for icnss, UFS and rotator..."
+        apply_patches "scripts/goodies/patches/pm/async-suspend.patch" ;;
+    pixelos)
+        echo "-- Applying async suspend/resume for icnss..."
+        apply_patches "scripts/goodies/patches/pm/async-suspend-pixelos.patch" ;;
+esac
+
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 

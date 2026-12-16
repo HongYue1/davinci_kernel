@@ -1,0 +1,45 @@
+From: Vincent Palomares <paillon@google.com>
+Subject: [PATCH] icnss, scsi: ufs, msm: sde: rotator: async suspend/resume callbacks
+
+Make the icnss, UFS host and SDE rotator suspend/resume callbacks
+asynchronous so they no longer serialise the device suspend and resume
+lists, improving suspend/resume latency. Squash of the Pixel 4a (same
+SM7150) commits f727cd563b87, fff0f6cc625c and 5d012217ddb5.
+
+---
+diff -ruN a/drivers/media/platform/msm/sde/rotator/sde_rotator_dev.c b/drivers/media/platform/msm/sde/rotator/sde_rotator_dev.c
+--- a/drivers/media/platform/msm/sde/rotator/sde_rotator_dev.c
++++ b/drivers/media/platform/msm/sde/rotator/sde_rotator_dev.c
+@@ -3694,6 +3694,8 @@
+ 		rot_dev->kthread_free[i] = true;
+ 	}
+ 
++	device_enable_async_suspend(&pdev->dev);
++
+ 	SDEDEV_INFO(&pdev->dev, "SDE v4l2 rotator probe success\n");
+ 
+ 	return 0;
+diff -ruN a/drivers/scsi/ufs/ufshcd.c b/drivers/scsi/ufs/ufshcd.c
+--- a/drivers/scsi/ufs/ufshcd.c
++++ b/drivers/scsi/ufs/ufshcd.c
+@@ -11332,6 +11332,8 @@
+ 
+ 	ufshcd_add_sysfs_nodes(hba);
+ 
++	device_enable_async_suspend(dev);
++
+ 	return 0;
+ 
+ out_remove_scsi_host:
+diff -ruN a/drivers/soc/qcom/icnss.c b/drivers/soc/qcom/icnss.c
+--- a/drivers/soc/qcom/icnss.c
++++ b/drivers/soc/qcom/icnss.c
+@@ -3859,6 +3859,8 @@
+ 			goto out_unregister_ext_modem;
+ 	}
+ 
++	device_enable_async_suspend(dev);
++
+ 	spin_lock_init(&priv->event_lock);
+ 	spin_lock_init(&priv->on_off_lock);
+ 	mutex_init(&priv->dev_lock);
