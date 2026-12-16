@@ -612,6 +612,11 @@ fi
 # its 2 s wakelock (same code on all 4 ROMs; later CAF has the break).
 echo "-- Applying qcacld WoW roam preauth wakelock fix..."
 apply_patches "scripts/goodies/patches/wlan/wow-roam-preauth-wakelock.patch"
+# qcacld-3.0: bound the CSA wrapper IE walk and clear the reassoc response
+# pointer before its failure-path free (CLO ef839810, 2ef5cda3). Same code on
+# all ROMs.
+echo "-- Applying qcacld CSA wrapper and reassoc reject fixes..."
+apply_patches "scripts/goodies/patches/wlan/csa-wrapper-reassoc-fixes.patch"
 # qcacld SAP assoc confirm: a failed BSSID lookup left the session id unset
 # (LOS/DerpFest) or leaked the confirm's IEs (PixelOS/crDroid return early).
 case "$ROM_IMPORT" in
