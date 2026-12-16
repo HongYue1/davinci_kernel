@@ -504,6 +504,19 @@ if [ "$ROM_IMPORT" = "lineageos" ]; then
     apply_patches "scripts/goodies/patches/cgroup/ptrace-frozen-lineageos.patch"
 fi
 
+# diag: the set-all msg mask command cleared mask->range entries of a buffer
+# sized for range_tools, past its end once a tools request shrank it (all
+# ROMs); and a peripheral notify kept the diag wakeup source until a read
+# that may never come: relax it after 5 s (crDroid and PixelOS have this).
+# Both from Google's Pixel 4a kernel.
+echo "-- Applying diag msg mask range fix..."
+apply_patches "scripts/goodies/patches/diag/msg-mask-range.patch"
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying diag wakeup source timer..."
+        apply_patches "scripts/goodies/patches/diag/wake-timer.patch" ;;
+esac
+
 # mutex optimistic spinning without the CAF 1 us delay after each owner change
 # (PixelOS and crDroid already dropped it)
 if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
