@@ -1,0 +1,69 @@
+Subject: [PATCH] irq_work: fix irq_work_claim() memory ordering
+
+Backport of upstream v5.5 25269871db1a ("irq_work: Fix irq_work_claim()
+memory ordering") and feb4a51323ba ("irq_work: Slightly simplify
+IRQ_WORK_PENDING clearing"), on top of the atomic_t flags conversion
+this tree already carries (153bedbac2eb).
+
+When irq_work_claim() finds IRQ_WORK_PENDING already set it returns
+without queueing, relying on irq_work_run_list() clearing PENDING with a
+full barrier before it runs the callback, so the callback sees what the
+claimer wrote. But the claim tested PENDING through a failed cmpxchg(),
+which implies no barrier, so the callback could miss the latest update
+and the work is not queued again (a lost wakeup for schedutil, BPF
+ringbuf and printk users). Claim with atomic_fetch_or() (a full
+barrier, one LSE instruction instead of a read + cmpxchg loop) and clear
+PENDING with atomic_fetch_andnot().
+
+---
+--- a/kernel/irq_work.c
++++ b/kernel/irq_work.c
+@@ -28,24 +28,16 @@
+  */
+ static bool irq_work_claim(struct irq_work *work)
+ {
+-	int flags, oflags, nflags;
++	int oflags;
+ 
++	oflags = atomic_fetch_or(IRQ_WORK_CLAIMED, &work->flags);
+ 	/*
+-	 * Start with our best wish as a premise but only trust any
+-	 * flag value after cmpxchg() result.
++	 * If the work is already pending, no need to raise the IPI.
++	 * The pairing atomic_fetch_andnot() in irq_work_run() makes sure
++	 * everything we did before is visible.
+ 	 */
+-	flags = atomic_read(&work->flags) & ~IRQ_WORK_PENDING;
+-	for (;;) {
+-		nflags = flags | IRQ_WORK_CLAIMED;
+-		oflags = atomic_cmpxchg(&work->flags, flags, nflags);
+-		if (oflags == flags)
+-			break;
+-		if (oflags & IRQ_WORK_PENDING)
+-			return false;
+-		flags = oflags;
+-		cpu_relax();
+-	}
+-
++	if (oflags & IRQ_WORK_PENDING)
++		return false;
+ 	return true;
+ }
+ 
+@@ -158,14 +150,14 @@
+ 		 * to claim that work don't rely on us to handle their data
+ 		 * while we are in the middle of the func.
+ 		 */
+-		flags = atomic_read(&work->flags) & ~IRQ_WORK_PENDING;
+-		atomic_xchg(&work->flags, flags);
++		flags = atomic_fetch_andnot(IRQ_WORK_PENDING, &work->flags);
+ 
+ 		work->func(work);
+ 		/*
+ 		 * Clear the BUSY bit and return to the free state if
+ 		 * no-one else claimed it meanwhile.
+ 		 */
++		flags &= ~IRQ_WORK_PENDING;
+ 		(void)atomic_cmpxchg(&work->flags, flags, flags & ~IRQ_WORK_BUSY);
+ 	}
+ }

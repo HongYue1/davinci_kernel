@@ -504,6 +504,13 @@ fi
 echo "-- Applying SoundWire master runtime PM order fix..."
 apply_patches "scripts/goodies/patches/audio/swr-last-busy.patch"
 
+# irq_work: the ROMs carry the v5.5 atomic_t flags conversion without its
+# follow-up: a claim that found the work pending returned through a failed
+# cmpxchg (no barrier), so the queued callback could miss the claimer's
+# update (upstream 25269871db1a + feb4a51323ba). Same code on all ROMs.
+echo "-- Applying irq_work claim ordering fix..."
+apply_patches "scripts/goodies/patches/kernel/irq-work-claim-ordering.patch"
+
 # dm-verity: verify on a WQ_HIGHPRI workqueue, as upstream and the Android
 # common kernels do; every cold read of system/vendor/product waits for it.
 echo "-- Applying dm-verity high-priority workqueue patch..."
