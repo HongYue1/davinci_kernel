@@ -1,0 +1,90 @@
+baseband_guard: lock the allow-list cache, ratelimit the deny details
+
+allow_add() inserted into the global allowed_devs hash table with no lock from
+LSM hooks that run concurrently on any CPU (file_permission, inode_setattr,
+file_ioctl), and allow_has() walked it with no publish ordering: two untrusted
+writers to the same not-yet-cached partition could corrupt a bucket. Serialise
+writers with a spinlock (re-check under it), add and walk with the RCU hlist
+helpers (nodes are never removed).
+
+deny() also printed a full detail line (d_path + cmdline) for every denied
+write/ioctl, so a write loop flooded the kernel log: ratelimit it (10 per 5 s;
+the short bb_pr_rl line was already ratelimited).
+
+Local overlay on the pinned Baseband-guard (BBG_REF); skipped automatically if
+upstream ever carries the same change.
+
+---
+--- a/Baseband-guard/baseband_guard.c
++++ b/Baseband-guard/baseband_guard.c
+@@ -12,6 +12,9 @@
+ #include <linux/cred.h>
+ #include <linux/dcache.h>
+ #include <linux/hashtable.h>
++#include <linux/ratelimit.h>
++#include <linux/rculist.h>
++#include <linux/spinlock.h>
+ 
+ #include "kernel_compat.h"
+ #include "baseband_guard.h"
+@@ -20,24 +23,42 @@
+ 
+ struct device_hash_node { dev_t dev; struct hlist_node h; };
+ DEFINE_HASHTABLE(allowed_devs, 7);
++/* writers serialised, readers lockless (RCU); nodes are never removed */
++static DEFINE_SPINLOCK(allowed_devs_lock);
+ 
+ static bool allow_has(dev_t dev)
+ {
+ 	struct device_hash_node *p;
++	bool found = false;
+ 
+-	hash_for_each_possible(allowed_devs, p, h, (u64)dev)
+-		if (p->dev == dev) return true;
+-	return false;
++	rcu_read_lock();
++	hash_for_each_possible_rcu(allowed_devs, p, h, (u64)dev) {
++		if (p->dev == dev) {
++			found = true;
++			break;
++		}
++	}
++	rcu_read_unlock();
++	return found;
+ }
+ 
+ static void allow_add(dev_t dev)
+ {
+-	struct device_hash_node *n;
++	struct device_hash_node *n, *p;
+ 	if (!dev || allow_has(dev)) return;
+ 	n = kmalloc(sizeof(*n), GFP_ATOMIC);
+ 	if (!n) return;
+ 	n->dev = dev;
+-	hash_add(allowed_devs, &n->h, (u64)dev);
++	spin_lock(&allowed_devs_lock);
++	hash_for_each_possible(allowed_devs, p, h, (u64)dev) {
++		if (p->dev == dev) {
++			spin_unlock(&allowed_devs_lock);
++			kfree(n);
++			return;
++		}
++	}
++	hash_add_rcu(allowed_devs, &n->h, (u64)dev);
++	spin_unlock(&allowed_devs_lock);
+ 	bb_pr("allow-cache dev %u:%u\n", MAJOR(dev), MINOR(dev));
+ }
+ 
+@@ -120,7 +141,11 @@
+ 
+ static int deny(const char *why, struct file *file, struct inode *inode, unsigned int cmd_opt)
+ {
+-	bbg_log_deny_detail(why, file, inode, cmd_opt);
++	/* one detail line per denied write/ioctl otherwise: a write loop floods the log */
++	static DEFINE_RATELIMIT_STATE(bbg_deny_rs, 5 * HZ, 10);
++
++	if (__ratelimit(&bbg_deny_rs))
++		bbg_log_deny_detail(why, file, inode, cmd_opt);
+ 	bb_pr_rl("deny %s pid=%d comm=%s\n", why, current->pid, current->comm);
+ 	if (!BB_ENFORCING) return 0;
+ 	return -EPERM;
