@@ -1,0 +1,47 @@
+--- a/drivers/staging/qca-wifi-host-cmn/htc/htc_send.c
++++ b/drivers/staging/qca-wifi-host-cmn/htc/htc_send.c
+@@ -115,6 +115,8 @@
+ 	if (pPacket->PktInfo.AsTx.Flags &
+ 		HTC_TX_PACKET_FLAG_HTC_HEADER_IN_NETBUF_DATA) {
+ 		qdf_nbuf_pull_head(netbuf, sizeof(HTC_FRAME_HDR));
++		pPacket->PktInfo.AsTx.Flags &=
++			~HTC_TX_PACKET_FLAG_HTC_HEADER_IN_NETBUF_DATA;
+ 	}
+ }
+ 
+@@ -1468,7 +1470,12 @@
+ 				 * before giving the packet back to the user via
+ 				 * the EpSendFull callback.
+ 				 */
+-				restore_tx_packet(target, pPacket);
++				qdf_nbuf_pull_head
++					(GET_HTC_PACKET_NET_BUF_CONTEXT
++						(pPacket),
++					sizeof(HTC_FRAME_HDR));
++				pPacket->PktInfo.AsTx.Flags &=
++					~HTC_TX_PACKET_FLAG_HTC_HEADER_IN_NETBUF_DATA;
+ 
+ 				if (pEndpoint->EpCallBacks.
+ 				    EpSendFull(pEndpoint->EpCallBacks.pContext,
+@@ -1493,6 +1500,8 @@
+ 						(GET_HTC_PACKET_NET_BUF_CONTEXT
+ 							(pPacket),
+ 						sizeof(HTC_FRAME_HDR));
++					pPacket->PktInfo.AsTx.Flags |=
++						HTC_TX_PACKET_FLAG_HTC_HEADER_IN_NETBUF_DATA;
+ 
+ 					HTC_PACKET_ENQUEUE(&sendQueue, pPacket);
+ 				}
+--- a/drivers/staging/qca-wifi-host-cmn/wbuff/src/wbuff.c
++++ b/drivers/staging/qca-wifi-host-cmn/wbuff/src/wbuff.c
+@@ -345,6 +345,10 @@
+ 
+ 	mslot = (slot_info & WBUFF_MSLOT_BITMASK) >> WBUFF_MSLOT_SHIFT;
+ 	pslot = (slot_info & WBUFF_PSLOT_BITMASK) >> WBUFF_PSLOT_SHIFT;
++
++	if (mslot >= WBUFF_MAX_MODULES || pslot >= WBUFF_MAX_POOLS)
++		return NULL;
++
+ 	qdf_nbuf_reset(buffer, wbuff.mod[mslot].reserve, wbuff.mod[mslot].
+ 		       align);
+ 	qdf_spin_lock_bh(&wbuff.mod[mslot].lock);

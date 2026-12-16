@@ -463,6 +463,13 @@ case "$ROM_IMPORT" in
     *)       apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint.patch" ;;
 esac
 
+# qca-wifi-host-cmn: two CLO fixes missing from all ROMs. HTC's send-queue
+# overflow path unmapped HTT packets it then sent again (SMMU fault; CLO
+# ade01cf0d), and wbuff_buff_put() indexed its module/pool arrays with slot
+# bits from the skb without a bounds check (CLO 7be08f157).
+echo "-- Applying qca-wifi-host-cmn CLO fixes..."
+apply_patches "scripts/goodies/patches/wlan/cmn-clo-fixes.patch"
+
 # PM QoS: kgsl adds and removes a CPU_DMA_LATENCY request around every ioctl.
 # Recompute only the CPUs a request can change, and on a change send an empty
 # IPI only to CPUs inside an idle state (Sultan Alsawaf's floral qos/cpuidle
