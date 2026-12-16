@@ -352,6 +352,12 @@ fi
 echo "-- Applying camera CAM_DBG stub..."
 apply_patches "scripts/goodies/patches/camera/dbg-stub.patch"
 
+# AFE APR callback: the rest of CLO's payload size checks (only the V3 part is
+# in the trees) and a size check for ultrasound replies. After the PixelOS
+# series above, which brings PixelOS's q6afe.c to the LOS state.
+echo "-- Applying q6afe payload size checks..."
+apply_patches "scripts/goodies/patches/audio/q6afe-payload-size.patch"
+
 # f2fs: stop the discard thread from waking every 50 ms on nearly full storage
 # when nothing is queued (upstream 2d721e608ca4; PixelOS already has it).
 if [ "$ROM_IMPORT" != "pixelos" ]; then
