@@ -237,6 +237,11 @@ echo "-- Enabling RPM sleep stats without debugfs..."
 sed -i '/^config QTI_RPM_STATS_LOG$/,/^config /{/depends on DEBUG_FS/d}' drivers/soc/qcom/Kconfig
 echo "CONFIG_QTI_RPM_STATS_LOG=y" >> $MAIN_DEFCONFIG
 
+# rpmh_write_batch(): check each active set's complete bit at that set's own
+# offset (the loop added the next set's size). Same rpmh.c on all 4 ROMs.
+echo "-- Applying rpmh batch check fix..."
+apply_patches "scripts/goodies/patches/rpmh/batch-complete-check.patch"
+
 # f2fs: a directory xattr write (each mkdir's SELinux label) made the next fsync()
 # of any file a full checkpoint; upstream aaf8c0b9 checkpoints only when the
 # file's parent changed. crDroid already carries it.
