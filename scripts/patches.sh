@@ -481,6 +481,13 @@ apply_patches "scripts/goodies/patches/cgroup/freezer-migrate.patch"
 if [ "$ROM_IMPORT" = "lineageos" ]; then
     apply_patches "scripts/goodies/patches/cgroup/ptrace-frozen-lineageos.patch"
 fi
+# LineageOS and PixelOS also stop before cb2c4cd87874 + 96b9c592def5 (a frozen
+# task woken by a signal or vfork unfroze its cgroup for a moment); DerpFest and
+# crDroid have them. All 4: the trap bit is now tested under siglock (1af3dc8e128d).
+if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "pixelos" ]; then
+    apply_patches "scripts/goodies/patches/cgroup/freezer-spurious-unfrozen.patch"
+fi
+apply_patches "scripts/goodies/patches/cgroup/freezer-trap-siglock.patch"
 
 # mutex optimistic spinning without the CAF 1 us delay after each owner change
 # (PixelOS and crDroid already dropped it)

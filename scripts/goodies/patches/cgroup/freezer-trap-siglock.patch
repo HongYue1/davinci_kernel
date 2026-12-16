@@ -1,0 +1,41 @@
+From: Shakeel Butt <shakeel.butt@linux.dev>
+Subject: [PATCH] cgroup/freezer: test the freeze trap bit under siglock
+
+Upstream 1af3dc8e128d.
+
+When a task leaves the frozen state while its cgroup is still freezing,
+for example a vfork parent, cgroup_leave_frozen() sets JOBCTL_TRAP_FREEZE
+and TIF_SIGPENDING so that the task traps again. It tested
+JOBCTL_TRAP_FREEZE without siglock. cgroup_freeze_task() sets that bit and
+then TIF_SIGPENDING, both under siglock; if the task sees only the first
+store, it can return to user space while it is counted as frozen, until
+the wakeup kick arrives. Take siglock before the test.
+
+Signed-off-by: Shakeel Butt <shakeel.butt@linux.dev>
+Signed-off-by: Tejun Heo <tj@kernel.org>
+---
+diff --git a/kernel/cgroup/freezer.c b/kernel/cgroup/freezer.c
+index 3984dd6..0f190df 100644
+--- a/kernel/cgroup/freezer.c
++++ b/kernel/cgroup/freezer.c
+@@ -139,10 +139,17 @@ void cgroup_leave_frozen(bool always_leave)
+ 		cgroup_update_frozen(cgrp);
+ 		WARN_ON_ONCE(!current->frozen);
+ 		current->frozen = false;
+-	} else if (!(current->jobctl & JOBCTL_TRAP_FREEZE)) {
++	} else {
++		/*
++		 * Test the trap bit under siglock: cgroup_freeze_task() sets it
++		 * before signal_wake_up() sets TIF_SIGPENDING, and a vfork
++		 * parent returns to user space right after this.
++		 */
+ 		spin_lock(&current->sighand->siglock);
+-		current->jobctl |= JOBCTL_TRAP_FREEZE;
+-		set_thread_flag(TIF_SIGPENDING);
++		if (!(current->jobctl & JOBCTL_TRAP_FREEZE)) {
++			current->jobctl |= JOBCTL_TRAP_FREEZE;
++			set_thread_flag(TIF_SIGPENDING);
++		}
+ 		spin_unlock(&current->sighand->siglock);
+ 	}
+ 	spin_unlock_irq(&css_set_lock);
