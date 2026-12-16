@@ -56,7 +56,14 @@ Restore to default kernel:
 - Flash the stock boot image with `fastboot flash boot path/to/img`
 
 > [!IMPORTANT]
-> PixelOS enforces signature verification on sideloaded zips. The kernel zip will fail to flash in the stock recovery. Use [OrangeFox recovery](https://mega.nz/file/LjgkXJya#m4hg6w2ETuujIKUg23rXoUWpBSjcOvYk6Kz5tymrYQA) to flash this kernel.
+> PixelOS enforces signature verification on sideloaded zips. The kernel zip will fail to flash in the stock recovery. Use OrangeFox recovery to flash this kernel.
+
+### Recovery
+
+Tested with this kernel on LineageOS 23.2: [OrangeFox R12.0 for davinci (unofficial, Android 16 base)](https://github.com/20032773/ofox_device_xiaomi_davinci/releases/tag/R12.0-davinci-20261110)
+(`OrangeFox-R12.0_LOS23-24-Unofficial-davinci.img`, SHA-256 `a308534b1cec206866406327d3b881e3b2800f302e625c27a5f103d0ed840b8f`):
+touch, /data decryption, MTP/adb and dynamic partitions work. Try it first with `fastboot boot <img>`; to install,
+`fastboot flash recovery <img>`, and turn off *Update recovery* in the LineageOS Updater settings so an OTA does not replace it.
 
 # Credits
 Patches & buildscript:
