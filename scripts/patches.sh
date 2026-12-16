@@ -64,6 +64,12 @@ apply_patches "scripts/goodies/patches/cake/cake.patch"
 # linux-6.1.y sch_cake fixes the backport predates (host count OOB, qlen accounting)
 apply_patches "scripts/goodies/patches/cake/cake-6.1y-fixes.patch"
 
+# UDP GSO/GRO backport (UDP_SEGMENT, plain UDP GRO): the upstream fixes that
+# followed it (skb leak on UDP_SEGMENT errors, dropped single-segment sends,
+# GRO length checks, no GRO socket lookup unless a socket wants UDP GRO)
+echo "-- Applying UDP GSO/GRO fixes..."
+apply_patches "scripts/goodies/patches/net/udp-gso-gro-fixes.patch"
+
 # xt_IDLETIMER (netd radio-idle rules on every rx/tx packet): push the timer out
 # at most once per jiffy instead of lock + clock read + mod_timer per packet
 echo "-- Applying xt_IDLETIMER once-per-jiffy patch..."
