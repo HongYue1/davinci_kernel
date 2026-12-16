@@ -220,6 +220,13 @@ fi
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
+# mutex optimistic spinning without the CAF 1 us delay after each owner change
+# (PixelOS and crDroid already dropped it)
+if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
+    echo "-- Applying mutex spin delay removal..."
+    apply_patches "scripts/goodies/patches/locking/mutex-spin-udelay.patch"
+fi
+
 # ufs-qcom PM QoS: create the knobs (pm_qos_enable, pm_qos_latency_us) and start with the vote off;
 # PixelOS and crDroid dropped UFS PM QoS from ufs-qcom altogether.
 case "$ROM_IMPORT" in
