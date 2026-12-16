@@ -1,0 +1,40 @@
+Subject: [PATCH] soundwire: swr-mstr: mark last busy before the autosuspend put
+
+swrm_read(), swrm_write() and swrm_bulk_write() dropped their runtime PM
+reference before updating last_busy, so the autosuspend timer was armed
+from the previous access time and could fire right after a register
+access. Update last_busy first, as the other call sites in this driver do.
+
+---
+--- a/techpack/audio/soc/swr-mstr-ctrl.c
++++ b/techpack/audio/soc/swr-mstr-ctrl.c
+@@ -597,8 +597,8 @@
+ 	if (!ret)
+ 		*reg_val = (u8)val;
+ 
+-	pm_runtime_put_autosuspend(swrm->dev);
+ 	pm_runtime_mark_last_busy(swrm->dev);
++	pm_runtime_put_autosuspend(swrm->dev);
+ 	return ret;
+ }
+ 
+@@ -627,8 +627,8 @@
+ 	pm_runtime_get_sync(swrm->dev);
+ 	ret = swrm_cmd_fifo_wr_cmd(swrm, reg_val, dev_num, 0, reg_addr);
+ 
+-	pm_runtime_put_autosuspend(swrm->dev);
+ 	pm_runtime_mark_last_busy(swrm->dev);
++	pm_runtime_put_autosuspend(swrm->dev);
+ 	return ret;
+ }
+ 
+@@ -691,8 +691,8 @@
+ mem_fail:
+ 	kfree(swr_fifo_reg);
+ err:
+-	pm_runtime_put_autosuspend(swrm->dev);
+ 	pm_runtime_mark_last_busy(swrm->dev);
++	pm_runtime_put_autosuspend(swrm->dev);
+ 	return ret;
+ }
+ 
