@@ -1,0 +1,50 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] sched: count RT time once in the schedutil utilization
+
+Without WALT, sugov_get_util() takes boosted_cpu_util() and then adds
+rq->rt_avg (RT, deadline and IRQ time) on top, as mainline 4.14 does for
+the CFS utilization. CAF's non-WALT cpu_util() however already adds the
+RT PELT signal (rt_rq->avg.util_avg), so every RT task's running time
+was counted twice in the frequency request. Feed only the CFS part to
+the frequency path; for the RT term take the larger of rt_avg and the
+RT PELT signal, so RT bursts still ramp at PELT speed while deadline and
+IRQ time stay counted. The EAS placement users of cpu_util() keep their
+RT term.
+
+---
+diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
+index acfab8cf4..d7c001163 100644
+--- a/kernel/sched/cpufreq_schedutil.c
++++ b/kernel/sched/cpufreq_schedutil.c
+@@ -310,4 +310,12 @@ static void sugov_get_util(unsigned long *util, unsigned long *max, int cpu,
+ 		rt = div64_u64(rq->rt_avg, sched_avg_period() + delta);
+ 		rt = (rt * max_cap) >> SCHED_CAPACITY_SHIFT;
++#ifndef CONFIG_SCHED_WALT
++		/*
++		 * rt_avg also holds deadline and IRQ time but follows RT bursts
++		 * slowly (sched_time_avg window); the RT PELT signal ramps fast.
++		 * Take the larger one, once.
++		 */
++		rt = max(rt, cpu_util_rt(cpu));
++#endif
+ 		*util = min(*util + rt, max_cap);
+ 	}
+diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
+index cd8e0a3ac..8e99b0e2c 100644
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -2160,8 +2160,13 @@ static inline unsigned long cpu_util(int cpu)
+ }
+ 
++/*
++ * schedutil adds rq->rt_avg (RT, deadline and IRQ time) on top of this, so
++ * only the CFS part may go in here: cpu_util() also holds the RT PELT signal,
++ * which would count RT time twice.
++ */
+ static inline unsigned long
+ cpu_util_freq(int cpu, struct sched_walt_cpu_load *walt_load)
+ {
+-	return min(cpu_util(cpu), capacity_orig_of(cpu));
++	return __cpu_util(cpu);
+ }
+ 

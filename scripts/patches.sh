@@ -147,6 +147,15 @@ fi
 echo "-- Applying schedutil iowait boost cap patch..."
 apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT.patch"
 
+# Without WALT, schedutil adds rq->rt_avg (RT, deadline, IRQ time) to a CPU
+# utilization whose CAF cpu_util() already holds the RT PELT signal, so RT
+# time went into the frequency request twice: CFS util plus the larger of the
+# two RT terms instead. crDroid runs WALT.
+if [ "$ROM_IMPORT" != "crdroid" ]; then
+    echo "-- Applying schedutil RT accounting fix..."
+    apply_patches "scripts/goodies/patches/schedutil/rt-once.patch"
+fi
+
 # PSI: wake_up_pollfree() when a polled trigger goes away (upstream c2dbe32d5db5)
 echo "-- Applying PSI trigger pollfree fix..."
 apply_patches "scripts/goodies/patches/psi/trigger-pollfree.patch"
