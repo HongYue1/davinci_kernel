@@ -402,6 +402,12 @@ esac
 
 echo "-- Applying Boeffla wakelock blocker patch..."
 apply_patches "scripts/goodies/patches/boeffla/boeffla.patch"
+# PM wakeup: the CAF rework of pm_system_irq_wakeup() dropped the call that
+# records the wakeup IRQ, so /sys/kernel/wakeup_reasons/last_resume_reason
+# (suspend HAL, batterystats) never named it. Same code on all ROMs; after
+# the Boeffla blocker, which also patches wakeup.c.
+echo "-- Applying wakeup reason IRQ logging fix..."
+apply_patches "scripts/goodies/patches/power/wakeup-reason-irq.patch"
 
 # pinctrl-msm: relaxed MMIO where a data dependency or the lock already keeps
 # the order (Sultan); PixelOS has the first half, so it only gets the barriers

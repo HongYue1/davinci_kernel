@@ -1,0 +1,22 @@
+Subject: [PATCH] PM: wakeup: log the wakeup IRQ as the resume reason again
+
+The CAF rework of pm_system_irq_wakeup() (msm_show_resume_irq_mask
+gating the "triggered" print) dropped its log_irq_wakeup_reason() call,
+and nothing else calls it: /sys/kernel/wakeup_reasons/last_resume_reason
+never names the IRQ that woke the system, so the suspend HAL and
+batterystats report every wakeup as unknown. Log it for the first
+wakeup IRQ as android-4.14 does (Google's Pixel 4a kernel restored the
+call too, 538826d59ecc, but only under the debug mask); the print stays
+behind msm_show_resume_irq_mask.
+
+---
+--- a/drivers/base/power/wakeup.c
++++ b/drivers/base/power/wakeup.c
+@@ -978,6 +978,7 @@
+ 	const char *name = "null";
+ 
+ 	if (pm_wakeup_irq == 0) {
++		log_irq_wakeup_reason(irq_number);
+ 		if (msm_show_resume_irq_mask) {
+ 			desc = irq_to_desc(irq_number);
+ 			if (desc == NULL)
