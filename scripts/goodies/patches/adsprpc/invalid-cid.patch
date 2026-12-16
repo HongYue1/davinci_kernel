@@ -1,0 +1,26 @@
+Subject: [PATCH] msm: adsprpc: return early on an invalid channel id in invoke
+
+fastrpc_internal_invoke() jumped to bail on a bad fl->cid or a missing
+session, and bail reads fl->apps->channel[cid].ssrcount: an out of
+bounds read for cid -1 or >= NUM_CHANNELS. Return directly.
+
+From Google's android-msm-sunfish-4.14 kernel (dffdd7b6a203).
+
+---
+--- a/drivers/char/adsprpc.c
++++ b/drivers/char/adsprpc.c
+@@ -2043,12 +2043,12 @@
+ 	VERIFY(err, cid >= ADSP_DOMAIN_ID && cid < NUM_CHANNELS);
+ 	if (err) {
+ 		err = -ECHRNG;
+-		goto bail;
++		return err;
+ 	}
+ 	VERIFY(err, fl->sctx != NULL);
+ 	if (err) {
+ 		err = -EBADR;
+-		goto bail;
++		return err;
+ 	}
+ 	perf_counter = getperfcounter(fl, PERF_COUNT);
+ 	pm_awake_voted = false;
