@@ -47,6 +47,12 @@ apply_patches "$BBR3_PATCH"
 echo "-- Applying CAKE patch..."
 apply_patches "scripts/goodies/patches/cake/cake.patch"
 
+# sch_fq (default qdisc): mark sockets fq-paced when their flow is classified,
+# so BBR3 does not keep TCP internal pacing hrtimers on reused flows (upstream
+# bb3d0b8bf5be; sch_fq.c is the same on all 4 ROMs)
+echo "-- Applying sch_fq pacing status fix..."
+apply_patches "scripts/goodies/patches/net/fq-pacing-status.patch"
+
 # Blind cross-app uid liveness oracle (aerath-stuff/fgetpriority port)
 echo "-- Applying fgetpriority patch..."
 apply_patches "scripts/goodies/patches/fgetpriority/find_user-blind.patch"
