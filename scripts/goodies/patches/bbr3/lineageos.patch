@@ -72,8 +72,8 @@ index 8b300e2..33677b8 100644
  
 -	u64			  icsk_ca_priv[88 / sizeof(u64)];
 -#define ICSK_CA_PRIV_SIZE      (11 * sizeof(u64))
-+/* XXX inflated by temporary internal debugging info */
-+#define ICSK_CA_PRIV_SIZE      (216)
++/* fits struct bbr3 (152 bytes); BBR2 (216) is not built */
++#define ICSK_CA_PRIV_SIZE      (19 * sizeof(u64))
 +	u64			  icsk_ca_priv[ICSK_CA_PRIV_SIZE / sizeof(u64)];
  };
  
