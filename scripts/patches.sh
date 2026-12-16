@@ -247,6 +247,16 @@ case "$ROM_IMPORT" in
     *)       apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint.patch" ;;
 esac
 
+# PM QoS: kgsl adds and removes a CPU_DMA_LATENCY request around every ioctl.
+# Recompute only the CPUs a request can change, and on a change send an empty
+# IPI only to CPUs inside an idle state (Sultan Alsawaf's floral qos/cpuidle
+# changes). PixelOS already carries Sultan's versions.
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying PM QoS and cpuidle notifier fast paths..."
+    apply_patches "scripts/goodies/patches/pm_qos/qos-affected-cpus.patch" \
+                  "scripts/goodies/patches/pm_qos/cpuidle-wakeup-ipi.patch"
+fi
+
 # UFS clock-ungate work on a WQ_HIGHPRI queue (the first I/O after a 10 ms idle
 # gap waits for it); PixelOS and crDroid already have this.
 case "$ROM_IMPORT" in
