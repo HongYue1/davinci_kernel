@@ -21,6 +21,11 @@ REQUIRED CONFIG_NET_SCH_CAKE=y
 REQUIRED CONFIG_LTO_CLANG=y
 REQUIRED CONFIG_REKERNEL=y
 REQUIRED CONFIG_ZRAM_SIZE_OVERRIDE=3
+# Boot-critical on PixelOS: its fstab formats /data with f2fs compression
+# (fs_mgr fscompress, compress_extension=apk,apex,so, LZ4); a kernel without
+# these cannot mount /data. Unused on LineageOS/DerpFest/crDroid: keep anyway.
+REQUIRED CONFIG_F2FS_FS_COMPRESSION=y
+REQUIRED CONFIG_F2FS_FS_LZ4=y
 
 # Options that no Kconfig of the tree defines (requests meant for newer
 # kernels, e.g. FW_LOADER_COMPRESS, ZRAM_DEF_COMP_LZ4) are listed as notes in
