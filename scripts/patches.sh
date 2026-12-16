@@ -193,6 +193,11 @@ fi
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
+# dwc3: two crash fixes from the Pixel 4a kernel (same CAF dwc3): ep0 request
+# queued twice, and a NULL endpoint descriptor in giveback after a disable.
+echo "-- Applying dwc3 crash fixes..."
+apply_patches "scripts/goodies/patches/usb/dwc3-crashfix.patch"
+
 # ufs-qcom PM QoS: create the knobs (pm_qos_enable, pm_qos_latency_us) and start with the vote off;
 # PixelOS and crDroid dropped UFS PM QoS from ufs-qcom altogether.
 case "$ROM_IMPORT" in
