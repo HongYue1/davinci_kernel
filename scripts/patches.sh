@@ -262,6 +262,9 @@ QCACLD_DEFCONFIG=drivers/staging/qcacld-3.0/configs/default_defconfig
 if grep -q '^CONFIG_REMOVE_PKT_LOG := n$' "$QCACLD_DEFCONFIG"; then
     echo "-- Building qcacld without pktlog..."
     sed -i 's/^CONFIG_REMOVE_PKT_LOG := n$/CONFIG_REMOVE_PKT_LOG := y/' "$QCACLD_DEFCONFIG"
+    # the RFC 8325 DSCP-to-UP map sits inside the pktlog block: keep it
+    printf '%s\n' 'ifeq ($(CONFIG_HELIUMPLUS), y)' 'CONFIG_WLAN_CUSTOM_DSCP_UP_MAP := y' \
+        'CONFIG_WLAN_SEND_DSCP_UP_MAP_TO_FW := y' 'endif' >> "$QCACLD_DEFCONFIG"
 fi
 
 # Common configs for 4.14
