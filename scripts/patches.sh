@@ -150,6 +150,14 @@ for p in display/sde-hotpath kgsl-hotpath kgsl-ioctl-wake; do
     fi
 done
 
+# Display: every DSI kickoff armed the SDE vsync event timer, whose work only
+# acts while panel autorefresh is on (it is off here) but still woke the FIFO
+# crtc_event thread and took the SDE power mutex once per frame. Arm it only
+# with autorefresh on, and compute its expiry from jiffies (it was an absolute
+# monotonic time, so the timer fired on the next tick). Same code on all ROMs.
+echo "-- Applying display/sde-vsync-timer..."
+apply_patches "scripts/goodies/patches/display/sde-vsync-timer/common.patch"
+
 # kgsl: while the GPU is awake, kgsl holds a CPU_DMA_LATENCY vote on the CPU that
 # handles its IRQ (pm-qos-active-latency, 67 us in the sdmmagpie DT). That only
 # allows WFI, so the CPU never power-collapses during light redraw. Raise the

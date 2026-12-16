@@ -1,0 +1,46 @@
+diff --git a/drivers/gpu/drm/msm/sde/sde_encoder.c b/drivers/gpu/drm/msm/sde/sde_encoder.c
+index af0b6825b..38c44a6a1 100644
+--- a/drivers/gpu/drm/msm/sde/sde_encoder.c
++++ b/drivers/gpu/drm/msm/sde/sde_encoder.c
+@@ -4350,6 +4350,14 @@ static int _sde_encoder_wakeup_time(struct drm_encoder *drm_enc,
+ 	return 0;
+ }
+ 
++/* convert an absolute CLOCK_MONOTONIC wakeup time into a jiffies expiry */
++static unsigned long _sde_encoder_wakeup_jiffies(ktime_t wakeup_time)
++{
++	s64 delta_ns = ktime_to_ns(ktime_sub(wakeup_time, ktime_get()));
++
++	return jiffies + (delta_ns > 0 ? nsecs_to_jiffies(delta_ns) : 0);
++}
++
+ static void sde_encoder_vsync_event_handler(unsigned long data)
+ {
+ 	struct drm_encoder *drm_enc = (struct drm_encoder *) data;
+@@ -4448,7 +4456,7 @@ static void sde_encoder_vsync_event_work_handler(struct kthread_work *work)
+ 
+ 	SDE_EVT32_VERBOSE(ktime_to_ms(wakeup_time));
+ 	mod_timer(&sde_enc->vsync_event_timer,
+-			nsecs_to_jiffies(ktime_to_ns(wakeup_time)));
++			_sde_encoder_wakeup_jiffies(wakeup_time));
+ 
+ exit:
+ 	_sde_encoder_power_enable(sde_enc, false);
+@@ -4789,11 +4797,16 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool is_error)
+ 			phys->ops.handle_post_kickoff(phys);
+ 	}
+ 
++	/* the vsync event timer only serves autorefresh, which is usually off */
+ 	if (sde_enc->disp_info.intf_type == DRM_MODE_CONNECTOR_DSI &&
++			sde_enc->cur_master &&
++			sde_enc->cur_master->ops.is_autorefresh_enabled &&
++			sde_enc->cur_master->ops.is_autorefresh_enabled(
++						sde_enc->cur_master) &&
+ 			!_sde_encoder_wakeup_time(drm_enc, &wakeup_time)) {
+ 		SDE_EVT32_VERBOSE(ktime_to_ms(wakeup_time));
+ 		mod_timer(&sde_enc->vsync_event_timer,
+-				nsecs_to_jiffies(ktime_to_ns(wakeup_time)));
++				_sde_encoder_wakeup_jiffies(wakeup_time));
+ 	}
+ 
+ 	SDE_ATRACE_END("encoder_kickoff");
