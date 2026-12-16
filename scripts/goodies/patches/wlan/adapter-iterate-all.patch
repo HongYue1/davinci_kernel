@@ -1,0 +1,21 @@
+Subject: [PATCH] qcacld-3.0: visit every adapter in hdd_adapter_iterate()
+
+The loop ran to n_cache - 1, so the last adapter in the list was never
+checked, and an empty list made the unsigned bound wrap. Its only user,
+hdd_is_connection_in_progress(), gates scans and suspend while a
+connection or key exchange is in progress; the adapter created last
+(the hotspot interface when it is on) was ignored, so scans could take
+the radio off-channel during a hotspot client's EAPOL handshake.
+
+---
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
+@@ -8339,7 +8339,7 @@ QDF_STATUS hdd_adapter_iterate(hdd_adapter_iterate_cb cb, void *context)
+ 	}
+ 	qdf_spin_unlock_bh(&hdd_ctx->hdd_adapter_lock);
+ 
+-	for (i = 0; i < n_cache - 1; i++) {
++	for (i = 0; i < n_cache; i++) {
+ 		adapter = hdd_adapter_get_by_reference(hdd_ctx, cache[i]);
+ 		if (!adapter) {
+ 			/*

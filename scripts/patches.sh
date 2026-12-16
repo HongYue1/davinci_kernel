@@ -529,6 +529,10 @@ fi
 # polls once a second while it is more than 15 C below its trips (all 4 ROMs)
 echo "-- Applying relaxed thermal polling..."
 apply_patches "scripts/goodies/patches/thermal/relaxed-poll.patch"
+# qcacld: hdd_adapter_iterate() skipped the last adapter, so the scan/suspend
+# 'connection in progress' gate never looked at the hotspot interface.
+echo "-- Applying qcacld adapter iterate fix..."
+apply_patches "scripts/goodies/patches/wlan/adapter-iterate-all.patch"
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
