@@ -255,6 +255,17 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/ufs/clk-gating-highpri.patch" ;;
 esac
 
+# qcacld SAP assoc confirm: a failed BSSID lookup left the session id unset
+# (LOS/DerpFest) or leaked the confirm's IEs (PixelOS/crDroid return early).
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying qcacld SAP assoc confirm session fix..."
+        apply_patches "scripts/goodies/patches/wlan/sap-assoc-cnf-session.patch" ;;
+    *)
+        echo "-- Applying qcacld SAP assoc confirm IE leak fix..."
+        apply_patches "scripts/goodies/patches/wlan/sap-assoc-cnf-ies.patch" ;;
+esac
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
