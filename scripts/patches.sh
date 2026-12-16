@@ -161,6 +161,15 @@ if [ "$ROM_IMPORT" != "pixelos" ]; then
     apply_patches "scripts/goodies/patches/kgsl/worker-prio.patch"
 fi
 
+# kgsl GPU-fault snapshot IB parser: recursion limit, packet bounds, header
+# read once (CLO a99bae96, d0111dc8, d3f61ab3). crDroid and PixelOS do not
+# build the snapshot code.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying kgsl IB parser hardening..."
+        apply_patches "scripts/goodies/patches/kgsl/cp-parser-hardening.patch" ;;
+esac
+
 # Display: drop the sde encoder's 300 us CPU_DMA_LATENCY vote on CPU0-1 (held
 # them in WFI for every frame stream); PixelOS and crDroid ship without it.
 if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then

@@ -1,0 +1,261 @@
+msm: kgsl: harden the snapshot IB parser
+
+The GPU-fault snapshot walks the faulting context's IBs, which are user
+buffers the app can still write. Backport of CLO graphics-kernel
+a99bae96 (limit recursion depth in IB parser), d0111dc8 (validate
+set_draw_state packet size) and d3f61ab3 (TOCTOU in the IB parser):
+- bound the nesting of adreno_ib_find_objs() (set draw state groups and
+  draw initiators re-entered it with a fixed level, so a crafted chain
+  could run the kernel stack out), for the type3 and type7 paths;
+- read each packet header once and pass the validated size down;
+- do not read draw-state entries past the end of the packet.
+
+---
+diff --git a/drivers/gpu/msm/adreno_cp_parser.h b/drivers/gpu/msm/adreno_cp_parser.h
+index 1fa46c1..86f753b 100644
+--- a/drivers/gpu/msm/adreno_cp_parser.h
++++ b/drivers/gpu/msm/adreno_cp_parser.h
+@@ -41,6 +41,7 @@ struct adreno_ib_object {
+ struct adreno_ib_object_list {
+ 	struct adreno_ib_object *obj_list;
+ 	int num_objs;
++	int depth;
+ };
+ 
+ /*
+diff --git a/drivers/gpu/msm/adreno_cp_parser.c b/drivers/gpu/msm/adreno_cp_parser.c
+index c69162f..88cd61f 100644
+--- a/drivers/gpu/msm/adreno_cp_parser.c
++++ b/drivers/gpu/msm/adreno_cp_parser.c
+@@ -58,13 +58,13 @@ static int adreno_ib_find_objs(struct kgsl_device *device,
+ 				int ib_level);
+ 
+ static int ib_parse_set_draw_state(struct kgsl_device *device,
+-	unsigned int *ptr,
++	unsigned int *ptr, int size,
+ 	struct kgsl_process_private *process,
+ 	struct adreno_ib_object_list *ib_obj_list,
+ 	struct ib_parser_variables *ib_parse_vars);
+ 
+ static int ib_parse_type7_set_draw_state(struct kgsl_device *device,
+-	unsigned int *ptr,
++	unsigned int *ptr, int size,
+ 	struct kgsl_process_private *process,
+ 	struct adreno_ib_object_list *ib_obj_list);
+ 
+@@ -498,6 +498,7 @@ static int ib_parse_draw_indx(struct kgsl_device *device, unsigned int *pkt,
+  */
+ 
+ static int ib_parse_type7(struct kgsl_device *device, unsigned int *ptr,
++	int pktsize,
+ 	struct kgsl_process_private *process,
+ 	struct adreno_ib_object_list *ib_obj_list,
+ 	struct ib_parser_variables *ib_parse_vars)
+@@ -506,8 +507,8 @@ static int ib_parse_type7(struct kgsl_device *device, unsigned int *ptr,
+ 
+ 	switch (opcode) {
+ 	case CP_SET_DRAW_STATE:
+-		return ib_parse_type7_set_draw_state(device, ptr, process,
+-					ib_obj_list);
++		return ib_parse_type7_set_draw_state(device, ptr, pktsize,
++					process, ib_obj_list);
+ 	}
+ 
+ 	return 0;
+@@ -519,6 +520,7 @@ static int ib_parse_type7(struct kgsl_device *device, unsigned int *ptr,
+  */
+ 
+ static int ib_parse_type3(struct kgsl_device *device, unsigned int *ptr,
++	int pktsize,
+ 	struct kgsl_process_private *process,
+ 	struct adreno_ib_object_list *ib_obj_list,
+ 	struct ib_parser_variables *ib_parse_vars)
+@@ -542,7 +544,7 @@ static int ib_parse_type3(struct kgsl_device *device, unsigned int *ptr,
+ 		return ib_parse_draw_indx(device, ptr, process, ib_obj_list,
+ 					ib_parse_vars);
+ 	case CP_SET_DRAW_STATE:
+-		return ib_parse_set_draw_state(device, ptr, process,
++		return ib_parse_set_draw_state(device, ptr, pktsize, process,
+ 					ib_obj_list, ib_parse_vars);
+ 	}
+ 
+@@ -651,11 +653,10 @@ static int ib_parse_type0(struct kgsl_device *device, unsigned int *ptr,
+ }
+ 
+ static int ib_parse_type7_set_draw_state(struct kgsl_device *device,
+-	unsigned int *ptr,
++	unsigned int *ptr, int size,
+ 	struct kgsl_process_private *process,
+ 	struct adreno_ib_object_list *ib_obj_list)
+ {
+-	int size = type7_pkt_size(*ptr);
+ 	int i;
+ 	int grp_id;
+ 	int ret = 0;
+@@ -671,6 +672,10 @@ static int ib_parse_type7_set_draw_state(struct kgsl_device *device,
+ 	 * loop counter by 3 always
+ 	 */
+ 	for (i = 1; i <= size; i += 3) {
++		/* each entry is 3 dwords: do not read past the packet */
++		if (i + 2 > size)
++			return -EINVAL;
++
+ 		grp_id = (ptr[i] & 0x1F000000) >> 24;
+ 		/* take action based on flags */
+ 		flags = (ptr[i] & 0x000F0000) >> 16;
+@@ -710,12 +715,11 @@ static int ib_parse_type7_set_draw_state(struct kgsl_device *device,
+ }
+ 
+ static int ib_parse_set_draw_state(struct kgsl_device *device,
+-	unsigned int *ptr,
++	unsigned int *ptr, int size,
+ 	struct kgsl_process_private *process,
+ 	struct adreno_ib_object_list *ib_obj_list,
+ 	struct ib_parser_variables *ib_parse_vars)
+ {
+-	int size = type0_pkt_size(*ptr);
+ 	int i;
+ 	int grp_id;
+ 	int ret = 0;
+@@ -730,6 +734,10 @@ static int ib_parse_set_draw_state(struct kgsl_device *device,
+ 	 * loop counter by 2 always
+ 	 */
+ 	for (i = 1; i <= size; i += 2) {
++		/* each entry is 2 dwords: do not read past the packet */
++		if (i + 1 > size)
++			return -EINVAL;
++
+ 		grp_id = (ptr[i] & 0x1F000000) >> 24;
+ 		/* take action based on flags */
+ 		flags = (ptr[i] & 0x000F0000) >> 16;
+@@ -837,7 +845,7 @@ static int adreno_cp_parse_ib2(struct kgsl_device *device,
+  * recursively for the IB2's in the IB1's
+  * Returns 0 on success else error code
+  */
+-static int adreno_ib_find_objs(struct kgsl_device *device,
++static int __adreno_ib_find_objs(struct kgsl_device *device,
+ 				struct kgsl_process_private *process,
+ 				uint64_t gpuaddr, uint64_t dwords,
+ 				uint64_t ib2base, int obj_type,
+@@ -886,18 +894,20 @@ static int adreno_ib_find_objs(struct kgsl_device *device,
+ 
+ 	for (i = 0; rem > 0; rem--, i++) {
+ 		int pktsize;
++		/* userspace can still write the IB: read each header once */
++		unsigned int hdr = READ_ONCE(src[i]);
+ 
+-		if (pkt_is_type0(src[i]))
+-			pktsize = type0_pkt_size(src[i]);
++		if (pkt_is_type0(hdr))
++			pktsize = type0_pkt_size(hdr);
+ 
+-		else if (pkt_is_type3(src[i]))
+-			pktsize = type3_pkt_size(src[i]);
++		else if (pkt_is_type3(hdr))
++			pktsize = type3_pkt_size(hdr);
+ 
+-		else if (pkt_is_type4(src[i]))
+-			pktsize = type4_pkt_size(src[i]);
++		else if (pkt_is_type4(hdr))
++			pktsize = type4_pkt_size(hdr);
+ 
+-		else if (pkt_is_type7(src[i]))
+-			pktsize = type7_pkt_size(src[i]);
++		else if (pkt_is_type7(hdr))
++			pktsize = type7_pkt_size(hdr);
+ 
+ 		/*
+ 		 * If the packet isn't a type 1, type 3, type 4 or type 7 then
+@@ -906,12 +916,12 @@ static int adreno_ib_find_objs(struct kgsl_device *device,
+ 		else
+ 			break;
+ 
+-		if (((pkt_is_type0(src[i]) || pkt_is_type3(src[i])) && !pktsize)
++		if (((pkt_is_type0(hdr) || pkt_is_type3(hdr)) && !pktsize)
+ 			|| ((pktsize + 1) > rem))
+ 			break;
+ 
+-		if (pkt_is_type3(src[i])) {
+-			if (adreno_cmd_is_ib(adreno_dev, src[i])) {
++		if (pkt_is_type3(hdr)) {
++			if (adreno_cmd_is_ib(adreno_dev, hdr)) {
+ 				uint64_t gpuaddrib2 = src[i + 1];
+ 				uint64_t size = src[i + 2];
+ 
+@@ -921,8 +931,8 @@ static int adreno_ib_find_objs(struct kgsl_device *device,
+ 				if (ret)
+ 					goto done;
+ 			} else {
+-				ret = ib_parse_type3(device, &src[i], process,
+-						ib_obj_list,
++				ret = ib_parse_type3(device, &src[i], pktsize,
++						process, ib_obj_list,
+ 						&ib_parse_vars);
+ 				/*
+ 				 * If the parse function failed (probably
+@@ -935,8 +945,8 @@ static int adreno_ib_find_objs(struct kgsl_device *device,
+ 			}
+ 		}
+ 
+-		else if (pkt_is_type7(src[i])) {
+-			if (adreno_cmd_is_ib(adreno_dev, src[i])) {
++		else if (pkt_is_type7(hdr)) {
++			if (adreno_cmd_is_ib(adreno_dev, hdr)) {
+ 				uint64_t size = src[i + 3];
+ 				uint64_t gpuaddrib2 = src[i + 2];
+ 
+@@ -948,8 +958,8 @@ static int adreno_ib_find_objs(struct kgsl_device *device,
+ 				if (ret)
+ 					goto done;
+ 			} else {
+-				ret = ib_parse_type7(device, &src[i], process,
+-						ib_obj_list,
++				ret = ib_parse_type7(device, &src[i], pktsize,
++						process, ib_obj_list,
+ 						&ib_parse_vars);
+ 				/*
+ 				 * If the parse function failed (probably
+@@ -962,7 +972,7 @@ static int adreno_ib_find_objs(struct kgsl_device *device,
+ 			}
+ 		}
+ 
+-		else if (pkt_is_type0(src[i])) {
++		else if (pkt_is_type0(hdr)) {
+ 			ret = ib_parse_type0(device, &src[i], process,
+ 					ib_obj_list, &ib_parse_vars);
+ 			if (ret)
+@@ -988,6 +998,34 @@ done:
+ 	return ret;
+ }
+ 
++/*
++ * Set draw state groups and draw initiators re-enter the walker with a fixed
++ * level, so a crafted chain of command streams could recurse until the
++ * kernel stack runs out (each level keeps an ib_parser_variables on it).
++ * Bound the nesting: IB1 -> IB2 -> draw state -> one more draw state.
++ */
++#define IB_PARSE_MAX_DEPTH 4
++
++static int adreno_ib_find_objs(struct kgsl_device *device,
++				struct kgsl_process_private *process,
++				uint64_t gpuaddr, uint64_t dwords,
++				uint64_t ib2base, int obj_type,
++				struct adreno_ib_object_list *ib_obj_list,
++				int ib_level)
++{
++	int ret;
++
++	if (ib_obj_list->depth >= IB_PARSE_MAX_DEPTH)
++		return 0;
++
++	ib_obj_list->depth++;
++	ret = __adreno_ib_find_objs(device, process, gpuaddr, dwords, ib2base,
++				obj_type, ib_obj_list, ib_level);
++	ib_obj_list->depth--;
++
++	return ret;
++}
++
+ 
+ /*
+  * adreno_ib_create_object_list() - Find all the memory objects in IB
