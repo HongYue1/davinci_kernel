@@ -74,6 +74,12 @@ apply_patches "scripts/goodies/patches/net/idletimer-once-per-jiffy.patch"
 echo "-- Applying sch_fq pacing status fix..."
 apply_patches "scripts/goodies/patches/net/fq-pacing-status.patch"
 
+# xfrm interfaces (IPsec VPN tunnels): the driver is at v4.19.0 in all 4 trees,
+# without the 4.19.y fixes (leak on creation, netns oops/list corruption,
+# changelink corruption, PMTU, if_id 0)
+echo "-- Applying xfrm interface fixes..."
+apply_patches "scripts/goodies/patches/net/xfrmi-fixes.patch"
+
 # Blind cross-app uid liveness oracle (aerath-stuff/fgetpriority port)
 echo "-- Applying fgetpriority patch..."
 apply_patches "scripts/goodies/patches/fgetpriority/find_user-blind.patch"
