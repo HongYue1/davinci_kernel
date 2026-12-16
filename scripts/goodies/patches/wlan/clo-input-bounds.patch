@@ -1,0 +1,128 @@
+Subject: [PATCH] wlan: bound user-supplied lengths and indexes missing CLO fixes
+
+Six memory-safety bugs on privileged inputs, fixed upstream in CLO
+qcacld-3.0 / qca-wifi-host-cmn after this tree was forked:
+
+- roam scan frequency list: the u8 counter wrapped after 255 nested
+  attributes, so up to N > 96 frequencies passed the check and were
+  written into a 96-entry stack array (CLO 2614683a)
+- softap getassoc_stamacaddr: one MAC per station was copied into the
+  user-sized buffer without checking the space left (CLO a218904b)
+- sme_prepare_mgmt_tx: the u16 message length wrapped for large auth
+  frames, so the copy overran a short allocation (CLO 4c26c001)
+- wifi_pos: field count overflowed the expected size (CLO 3921edb0);
+  also the u8 loop index never reached a count above 255 and each field
+  offset indexed the request buffer unchecked
+- power debug stats: with no debug registers the copied response kept a
+  pointer into the event buffer and freed it later (CLO 4ab2603b)
+- adapter init wrote net_dev_hold_ref_count[NET_DEV_HOLD_ID_MAX], one
+  past the array, instead of entry i (CLO c88e1fbd)
+
+---
+--- a/drivers/staging/qca-wifi-host-cmn/os_if/linux/wifi_pos/src/os_if_wifi_pos.c
++++ b/drivers/staging/qca-wifi-host-cmn/os_if/linux/wifi_pos/src/os_if_wifi_pos.c
+@@ -728,6 +728,12 @@
+ 		return 0;
+ 	}
+ 
++	if ((field_info->count - 1) >
++	    ((UINT_MAX - sizeof(*field_info)) /
++	    sizeof(struct wifi_pos_field))) {
++		return OEM_ERR_INVALID_MESSAGE_LENGTH;
++	}
++
+ 	expected_field_info_size = sizeof(*field_info) +
+ 		(field_info->count - 1) * sizeof(struct wifi_pos_field);
+ 
+--- a/drivers/staging/qca-wifi-host-cmn/umac/wifi_pos/src/wifi_pos_main.c
++++ b/drivers/staging/qca-wifi-host-cmn/umac/wifi_pos/src/wifi_pos_main.c
+@@ -144,7 +144,7 @@
+ static QDF_STATUS wifi_pos_process_data_req(struct wlan_objmgr_psoc *psoc,
+ 					struct wifi_pos_req_msg *req)
+ {
+-	uint8_t idx;
++	uint32_t idx;
+ 	uint32_t sub_type = 0;
+ 	uint32_t channel_mhz = 0;
+ 	uint32_t pdev_id = 0;
+@@ -167,6 +167,12 @@
+ 	if (req->field_info_buf)
+ 		for (idx = 0; idx < req->field_info_buf->count; idx++) {
+ 			offset = req->field_info_buf->fields[idx].offset;
++			if (req->buf_len < sizeof(uint32_t) ||
++			    offset > req->buf_len - sizeof(uint32_t)) {
++				wifi_pos_err("invalid field offset %u, len %u",
++					     offset, req->buf_len);
++				return QDF_STATUS_E_INVAL;
++			}
+ 			/*
+ 			 * replace following reads with read_api based on
+ 			 * length
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_cfg80211.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_cfg80211.c
+@@ -4526,12 +4526,13 @@
+ 		return QDF_STATUS_E_INVAL;
+ 	}
+ 
+-	nla_for_each_nested(curr_attr, tb2[PARAM_SCAN_FREQ_LIST], rem)
++	nla_for_each_nested(curr_attr, tb2[PARAM_SCAN_FREQ_LIST], rem) {
++		if (num_chan >= SIR_MAX_SUPPORTED_CHANNEL_LIST) {
++			hdd_err("number of channels (%d) supported exceeded max (%d)",
++				num_chan, SIR_MAX_SUPPORTED_CHANNEL_LIST);
++			return QDF_STATUS_E_INVAL;
++		}
+ 		num_chan++;
+-	if (num_chan > SIR_MAX_SUPPORTED_CHANNEL_LIST) {
+-		hdd_err("number of channels (%d) supported exceeded max (%d)",
+-			num_chan, SIR_MAX_SUPPORTED_CHANNEL_LIST);
+-		return QDF_STATUS_E_INVAL;
+ 	}
+ 	num_chan = 0;
+ 
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_hostapd_wext.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_hostapd_wext.c
+@@ -1734,7 +1734,8 @@
+ 
+ 	hdd_for_each_sta_ref(adapter->sta_info_list, sta_info,
+ 			     STA_INFO_SAP_GETASSOC_STAMACADDR) {
+-		if (!qdf_is_macaddr_broadcast(&sta_info->sta_mac)) {
++		if (left >= QDF_MAC_ADDR_SIZE &&
++		    !qdf_is_macaddr_broadcast(&sta_info->sta_mac)) {
+ 			memcpy(&buf[maclist_index], &sta_info->sta_mac,
+ 			       QDF_MAC_ADDR_SIZE);
+ 			maclist_index += QDF_MAC_ADDR_SIZE;
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_main.c
+@@ -6483,7 +6483,7 @@
+ 
+ 	for (i = 0; i < NET_DEV_HOLD_ID_MAX; i++)
+ 		qdf_atomic_init(
+-			&adapter->net_dev_hold_ref_count[NET_DEV_HOLD_ID_MAX]);
++			&adapter->net_dev_hold_ref_count[i]);
+ 
+ 	/* Add it to the hdd's session list. */
+ 	status = hdd_add_adapter_back(hdd_ctx, adapter);
+--- a/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_sysfs.c
++++ b/drivers/staging/qcacld-3.0/core/hdd/src/wlan_hdd_sysfs.c
+@@ -174,6 +174,7 @@
+ 
+ 	/* copy fixed-sized data */
+ 	priv->power_stats = *response;
++	priv->power_stats.debug_registers = NULL;
+ 
+ 	/* copy variable-size data */
+ 	if (response->num_debug_register) {
+--- a/drivers/staging/qcacld-3.0/core/sme/src/common/sme_api.c
++++ b/drivers/staging/qcacld-3.0/core/sme/src/common/sme_api.c
+@@ -4995,6 +4995,11 @@
+ 
+ 	sme_debug("prepares auth frame");
+ 
++	if (!len || len > WMA_MAX_MGMT_MPDU_LEN) {
++		sme_err("Invalid mgmt frame len %u", len);
++		return QDF_STATUS_E_INVAL;
++	}
++
+ 	msg_len = sizeof(*msg) + len;
+ 	msg = qdf_mem_malloc(msg_len);
+ 	if (!msg) {
