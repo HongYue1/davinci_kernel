@@ -37,11 +37,11 @@ esac
 echo "-- Applying BBR3 patch..."
 BBR3_DIR="scripts/goodies/patches/bbr3"
 if [ "$ROM_IMPORT" = "pixelos" ]; then
-    BBR3_PATCH="$BBR3_DIR/pixelos.patch"
+    # PixelOS's own tcp_rate.c has the stale send-phase timestamp: fix it on top
+    apply_patches "$BBR3_DIR/pixelos.patch" "$BBR3_DIR/pixelos-rate-sendphase.patch"
 else
-    BBR3_PATCH="$BBR3_DIR/lineageos.patch"
+    apply_patches "$BBR3_DIR/lineageos.patch"
 fi
-apply_patches "$BBR3_PATCH"
 
 # CAKE qdisc (v6.1 backport for 4.14)
 echo "-- Applying CAKE patch..."

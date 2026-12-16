@@ -1,0 +1,17 @@
+tcp_rate: take the rate-sample send phase from the acked skb's send time
+
+PixelOS's tree measures the send phase in tcp_rate_skb_delivered() from tp->first_tx_mstamp before it is updated to this skb's send time, i.e. from the skb picked on the previous ACK. Stock 4.14 and upstream BBRv3 (google/bbr v3 tcp_rate.c) both use this skb's send time; the stale value shrinks the send phase, so ACK compression inflates delivery-rate samples. Applied after pixelos.patch. (TODO #153)
+
+---
+diff --git a/net/ipv4/tcp_rate.c b/net/ipv4/tcp_rate.c
+--- a/net/ipv4/tcp_rate.c
++++ b/net/ipv4/tcp_rate.c
+@@ -114,7 +114,7 @@ void tcp_rate_skb_delivered(struct sock *sk, struct sk_buff *skb,
+ 
+ 		/* Find the duration of the "send phase" of this window: */
+ 		rs->interval_us      = tcp_stamp32_us_delta(
+-						tp->first_tx_mstamp,
++						skb->skb_mstamp,
+ 						scb->tx.first_tx_mstamp);
+ 
+ 		/* Record send time of most recently ACKed packet: */

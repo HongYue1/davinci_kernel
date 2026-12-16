@@ -6755,9 +6755,8 @@ index c61240e..180881c 100644
  
  		/* Find the duration of the "send phase" of this window: */
 -		rs->interval_us      = tcp_stamp_us_delta(
--						skb->skb_mstamp,
 +		rs->interval_us      = tcp_stamp32_us_delta(
-+						tp->first_tx_mstamp,
+ 						skb->skb_mstamp,
  						scb->tx.first_tx_mstamp);
  
  		/* Record send time of most recently ACKed packet: */
