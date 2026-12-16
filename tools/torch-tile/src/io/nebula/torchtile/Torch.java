@@ -75,26 +75,34 @@ final class Torch {
     }
 
     static void off(Context c) {
-        su(LEDS + "w 0 $S; w 0 $T; w 0 $F; echo 0");
+        su(LEDS + KILL_BOOST + "w 0 $S; w 0 $T; w 0 $F; echo 0");
         prefs(c).edit().putBoolean(KEY_ON, false).apply();
     }
+
+    /** A running burst script records its pid here, so Off can stop it mid-pulse. */
+    private static final String PID = "/data/local/tmp/torchtile_boost.pid";
+    private static final String KILL_BOOST =
+            "[ -f " + PID + " ] && kill $(cat " + PID + ") 2>/dev/null; rm -f " + PID + "; ";
 
     /**
      * BOOST_PULSES flash pulses at BOOST_MA, each shorter than the PMIC
      * safety timer and followed by a cool-down; flash and torch nodes are
-     * never on together. Ends with the torch on at the current level.
-     * Runs as one shell script so app scheduling can't stretch a pulse.
+     * never on together. Afterwards the torch goes back to what it was before
+     * the burst (off, or on at the same current). Runs as one shell script so
+     * app scheduling can't stretch a pulse; off() can kill it.
      */
     static int boost(Context c) {
-        int want = LEVELS[index(c)];
-        int ma = parse(su(LEDS
+        final boolean wasOn = isOn(c);
+        final int was = appliedMa(c);
+        String restore = wasOn ? torchOn(was) + "echo $v" : "w 0 $S; w 0 $T; echo 0";
+        int ma = parse(su(LEDS + KILL_BOOST + "echo $$ > " + PID + "; "
                 + "w 0 $S; w 0 $T; "
                 + "b=$(clamp " + BOOST_MA + " $L/led:flash_0); "
                 + "i=0; while [ $i -lt " + BOOST_PULSES + " ]; do "
                 + "w $b $F; w 1 $S; sleep " + BOOST_ON_S + "; w 0 $S; w 0 $F; "
                 + "i=$((i+1)); [ $i -lt " + BOOST_PULSES + " ] && sleep " + BOOST_COOL_S + "; done; "
-                + torchOn(want) + "echo $v"));
-        prefs(c).edit().putBoolean(KEY_ON, ma > 0).putInt(KEY_MA, ma > 0 ? ma : want).apply();
+                + "rm -f " + PID + "; " + restore));
+        prefs(c).edit().putBoolean(KEY_ON, ma > 0).putInt(KEY_MA, ma > 0 ? ma : was).apply();
         return ma;
     }
 

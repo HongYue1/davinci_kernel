@@ -7,6 +7,8 @@ Quick Settings tile for davinci (pm6150l flash LEDs, qpnp-flash-v2). Root needed
 - With the stock torch already on, a tap just sets the new current.
 - Long-press: a small panel with a 0-500 mA slider (applied live while dragging), Off, and the
   emergency burst button (launch needs STATUS_BAR_SERVICE, i.e. SystemUI; burst at most every 30 s).
+- During a burst only Off works, and it stops the burst at once; afterwards the torch returns to
+  its state before the burst (off stays off). The next burst is allowed after 30 s (shown).
 - Every level change switches the LEDs off and on again: qpnp-flash-v2 only applies a new torch
   current on that edge. 3 flash pulses on both LEDs at 1000 mA
   (`led:flash_0/1`, DT default, clamped to max_brightness 1500), 1 s on
