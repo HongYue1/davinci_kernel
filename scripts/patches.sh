@@ -20,6 +20,12 @@ fi
 echo "-- Applying KPATCH patches..."
 apply_patches "$KPATCH_PATCH"
 
+# sm7150 little cores are Kryo 4xx Silver (part 0x805, Cortex-A55 r1p0), unknown
+# to the CAF errata lists: apply A55 erratum 1024718 (no HW dirty bit) and mark
+# them Spectre-v2 safe (no firmware SMC on every mm switch). Mainline backport.
+echo "-- Applying Kryo 4xx Silver errata/Spectre-v2 list fix..."
+apply_patches "scripts/goodies/patches/arm64/kryo4xx-silver.patch"
+
 # Small hot-path speedups: backports of Sultan Alsawaf's sync_file, ashmem,
 # mbcache and kernfs patches, which PixelOS and crDroid already carry for this
 # device; trees that already have one skip it.
