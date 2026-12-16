@@ -1,0 +1,20 @@
+Subject: [PATCH] ion: cma: free a failed allocation with the attrs it was made with
+
+The error path of ion_cma_allocate() freed a dma_alloc_writecombine()
+buffer with dma_free_attrs(..., 0), without DMA_ATTR_WRITE_COMBINE,
+so the free did not match the allocation. Use dma_free_writecombine().
+
+From Google's android-msm-sunfish-4.14 kernel (63052217c32e).
+
+---
+--- a/drivers/staging/android/ion/ion_cma_heap.c
++++ b/drivers/staging/android/ion/ion_cma_heap.c
+@@ -150,7 +150,7 @@
+ 	kfree(table);
+ err_alloc:
+ 	if (info->cpu_addr)
+-		dma_free_attrs(dev, size, info->cpu_addr, info->handle, 0);
++		dma_free_writecombine(dev, size, info->cpu_addr, info->handle);
+ 	else
+ 		cma_release(cma_heap->cma, pages, nr_pages);
+ 
