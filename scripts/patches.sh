@@ -46,6 +46,8 @@ apply_patches "$BBR3_PATCH"
 # CAKE qdisc (v6.1 backport for 4.14)
 echo "-- Applying CAKE patch..."
 apply_patches "scripts/goodies/patches/cake/cake.patch"
+# linux-6.1.y sch_cake fixes the backport predates (host count OOB, qlen accounting)
+apply_patches "scripts/goodies/patches/cake/cake-6.1y-fixes.patch"
 
 # Blind cross-app uid liveness oracle (aerath-stuff/fgetpriority port)
 echo "-- Applying fgetpriority patch..."
