@@ -126,6 +126,11 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/vdso/crdroid.patch" ;;
 esac
 
+# zram with a backing device (Android idle writeback) stays synchronous: reads of
+# written-back slots wait in ->rw_page() instead of dropping the swap fast path
+echo "-- Applying zram synchronous backing-device reads..."
+apply_patches "scripts/goodies/patches/mm/zram-wb-sync.patch"
+
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 

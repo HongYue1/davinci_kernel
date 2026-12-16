@@ -1,0 +1,85 @@
+Subject: [PATCH] zram: stay a synchronous device with a backing device
+
+Setting a backing device cleared BDI_CAP_SYNCHRONOUS_IO, because reads of
+written-back slots through ->rw_page() completed asynchronously while the
+caller already treated the page as read. Android sets a backing device at
+boot for idle-page writeback, so every swap-in took the swap cache path for
+the whole uptime, and swapped-in pages kept their compressed copies, even
+while nothing had been written back.
+
+Read written-back slots synchronously in the ->rw_page() path (an on-stack
+bio and submit_bio_wait(), as upstream does since 4e3c87b9421d) and keep the
+device synchronous. The bio path still chains the backing-device read to the
+parent bio. Only idle pages are written back, so the wait is rare.
+
+---
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+index ee508db32..6546dad36 100644
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -515,17 +515,10 @@ static ssize_t backing_dev_store(struct device *dev,
+ 	zram->bitmap = bitmap;
+ 	zram->nr_pages = nr_pages;
+ 	/*
+-	 * With writeback feature, zram does asynchronous IO so it's no longer
+-	 * synchronous device so let's remove synchronous io flag. Othewise,
+-	 * upper layer(e.g., swap) could wait IO completion rather than
+-	 * (submit and return), which will cause system sluggish.
+-	 * Furthermore, when the IO function returns(e.g., swap_readpage),
+-	 * upper layer expects IO was done so it could deallocate the page
+-	 * freely but in fact, IO is going on so finally could cause
+-	 * use-after-free when the IO is really done.
++	 * zram stays a synchronous device: ->rw_page() waits for reads of
++	 * written-back slots (read_from_bdev_wait()), and only idle pages are
++	 * written back, so the wait is rare.
+ 	 */
+-	zram->disk->queue->backing_dev_info->capabilities &=
+-			~BDI_CAP_SYNCHRONOUS_IO;
+ 	up_write(&zram->init_lock);
+ 
+ 	pr_info("setup backing device %s\n", file_name);
+@@ -829,7 +822,33 @@ static int read_from_bdev(struct zram *zram, struct bio_vec *bvec,
+ 	else
+ 		return read_from_bdev_async(zram, bvec, entry, parent);
+ }
++
++/*
++ * ->rw_page() callers (swap-in without the swap cache) expect the page to be
++ * read when the call returns: wait for the backing device here, so zram can
++ * stay a synchronous device with a backing device. Not called from zram's
++ * make_request, so no nested submission.
++ */
++static int read_from_bdev_wait(struct zram *zram, struct page *page,
++			unsigned long entry)
++{
++	struct bio_vec bv;
++	struct bio bio;
++
++	atomic64_inc(&zram->stats.bd_reads);
++	bio_init(&bio, &bv, 1);
++	bio_set_dev(&bio, zram->bdev);
++	bio.bi_opf = REQ_OP_READ;
++	bio.bi_iter.bi_sector = entry * (PAGE_SIZE >> 9);
++	bio_add_page(&bio, page, PAGE_SIZE, 0);
++	return submit_bio_wait(&bio);
++}
+ #else
++static int read_from_bdev_wait(struct zram *zram, struct page *page,
++			unsigned long entry)
++{
++	return -EIO;
++}
+ static inline void reset_bdev(struct zram *zram) {};
+ static int read_from_bdev(struct zram *zram, struct bio_vec *bvec,
+ 			unsigned long entry, struct bio *parent, bool sync)
+@@ -1226,6 +1245,10 @@ static int __zram_bvec_read(struct zram *zram, struct page *page, u32 index,
+ 
+ 		zram_slot_unlock(zram, index);
+ 
++		if (!bio)
++			return read_from_bdev_wait(zram, page,
++					zram_get_element(zram, index));
++
+ 		bvec.bv_page = page;
+ 		bvec.bv_len = PAGE_SIZE;
+ 		bvec.bv_offset = 0;
