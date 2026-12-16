@@ -1,0 +1,82 @@
+Subject: [PATCH] f2fs: keep the stock f2fs defaults
+
+The PixelOS f2fs turns on ATGC and gc_merge by default, raises
+min_fsync_blocks to 20, cuts the congestion wait to 1 ms and moves the GC
+thread to the idle I/O class (which also dereferences sbi->gc_thread after
+it was set to NULL when kthread_run() fails). Go back to the upstream
+defaults so this update changes no tuning: no ATGC/gc_merge unless mounted
+with them, min_fsync_blocks 8, 20 ms congestion wait, GC thread in the
+normal I/O class.
+
+Also jump to the "same" label again when __f2fs_setxattr() finds the
+value unchanged, as f2fs-stable does: a pending ACL mode change is still
+applied, and the label is no longer unused (-Werror on crDroid).
+
+---
+diff --git a/fs/f2fs/f2fs.h b/fs/f2fs/f2fs.h
+index 5de1f7036..cf88ffce4 100644
+--- a/fs/f2fs/f2fs.h
++++ b/fs/f2fs/f2fs.h
+@@ -573,8 +573,8 @@ enum {
+ 
+ #define DEFAULT_RETRY_IO_COUNT	8	/* maximum retry read IO or flush count */
+ 
+-/* congestion wait timeout value, default: 10ms */
+-#define	DEFAULT_IO_TIMEOUT	(msecs_to_jiffies(1))
++/* congestion wait timeout value, default: 20ms */
++#define	DEFAULT_IO_TIMEOUT	(msecs_to_jiffies(20))
+ 
+ /* maximum retry quota flush count */
+ #define DEFAULT_RETRY_QUOTA_FLUSH_COUNT		8
+diff --git a/fs/f2fs/gc.c b/fs/f2fs/gc.c
+index 5278b6acc..549784f85 100644
+--- a/fs/f2fs/gc.c
++++ b/fs/f2fs/gc.c
+@@ -189,8 +189,6 @@ int f2fs_start_gc_thread(struct f2fs_sb_info *sbi)
+ 		kfree(gc_th);
+ 		sbi->gc_thread = NULL;
+ 	}
+-	set_task_ioprio(sbi->gc_thread->f2fs_gc_task,
+-			IOPRIO_PRIO_VALUE(IOPRIO_CLASS_IDLE, 0));
+ out:
+ 	return err;
+ }
+diff --git a/fs/f2fs/segment.h b/fs/f2fs/segment.h
+index 17f08cacc..6ed1e407b 100644
+--- a/fs/f2fs/segment.h
++++ b/fs/f2fs/segment.h
+@@ -656,7 +656,7 @@ static inline int utilization(struct f2fs_sb_info *sbi)
+  * F2FS_IPU_DISABLE - disable IPU. (=default option in LFS mode)
+  */
+ #define DEF_MIN_IPU_UTIL	70
+-#define DEF_MIN_FSYNC_BLOCKS	20
++#define DEF_MIN_FSYNC_BLOCKS	8
+ #define DEF_MIN_HOT_BLOCKS	16
+ 
+ #define SMALL_VOLUME_SEGMENTS	(16 * 512)	/* 16GB */
+diff --git a/fs/f2fs/super.c b/fs/f2fs/super.c
+index 198062eb8..be6f4a8f0 100644
+--- a/fs/f2fs/super.c
++++ b/fs/f2fs/super.c
+@@ -2076,8 +2076,6 @@ static void default_options(struct f2fs_sb_info *sbi)
+ 	F2FS_OPTION(sbi).compress_mode = COMPR_MODE_FS;
+ 	F2FS_OPTION(sbi).bggc_mode = BGGC_MODE_ON;
+ 
+-	set_opt(sbi, ATGC);
+-	set_opt(sbi, GC_MERGE);
+ 	set_opt(sbi, INLINE_XATTR);
+ 	set_opt(sbi, INLINE_DATA);
+ 	set_opt(sbi, INLINE_DENTRY);
+diff --git a/fs/f2fs/xattr.c b/fs/f2fs/xattr.c
+index 4ed19ba8d..d2c7edbad 100644
+--- a/fs/f2fs/xattr.c
++++ b/fs/f2fs/xattr.c
+@@ -690,7 +690,7 @@ static int __f2fs_setxattr(struct inode *inode, int index,
+ 		}
+ 
+ 		if (value && f2fs_xattr_value_same(here, value, size))
+-			goto exit;
++			goto same;
+ 	} else if ((flags & XATTR_REPLACE)) {
+ 		error = -ENODATA;
+ 		goto exit;

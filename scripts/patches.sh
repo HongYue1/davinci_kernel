@@ -352,12 +352,31 @@ fi
 echo "-- Applying camera CAM_DBG stub..."
 apply_patches "scripts/goodies/patches/camera/dbg-stub.patch"
 
-# f2fs: stop the discard thread from waking every 50 ms on nearly full storage
-# when nothing is queued (upstream 2d721e608ca4; PixelOS already has it).
-if [ "$ROM_IMPORT" != "pixelos" ]; then
-    echo "-- Applying f2fs discard thread wakeup fix..."
-    apply_patches "scripts/goodies/patches/f2fs/discard-wakeups.patch"
-fi
+# f2fs: LineageOS, DerpFest and crDroid ship f2fs-stable linux-4.14.y of May 2020;
+# about 420 later 4.14.y fixes are missing (quota and checkpoint deadlocks,
+# write/GC races, sanity checks). Take the PixelOS fs/f2fs instead: f2fs-stable
+# 4.14.y head plus the Android inline-crypto hunks (plain f2fs-stable cannot
+# mount an inlinecrypt /data), with a compat patch for these trees and the stock
+# defaults. It already has upstream 2d721e608ca4 (discard thread wakeups) and
+# needs no on-disk change. PixelOS keeps its own copy.
+case "$ROM_IMPORT" in
+    lineageos|derpfest|crdroid)
+        echo "-- Updating fs/f2fs to the PixelOS f2fs ($PIXELOS_F2FS_REF)..."
+        rm -rf fs/f2fs
+        mkdir -p fs/f2fs include/uapi/linux
+        for f in \
+        Kconfig Makefile acl.c acl.h checkpoint.c compress.c data.c debug.c \
+        dir.c extent_cache.c f2fs.h file.c gc.c gc.h hash.c inline.c inode.c \
+        iostat.c iostat.h namei.c node.c node.h recovery.c segment.c \
+        segment.h shrinker.c super.c sysfs.c verity.c xattr.c xattr.h; do
+            fetch "$(raw_url PixelOS-Devices/android_kernel_xiaomi_sm6150 "$PIXELOS_F2FS_REF" "fs/f2fs/$f")" "fs/f2fs/$f"
+        done
+        for f in include/linux/f2fs_fs.h include/trace/events/f2fs.h include/uapi/linux/f2fs.h; do
+            fetch "$(raw_url PixelOS-Devices/android_kernel_xiaomi_sm6150 "$PIXELOS_F2FS_REF" "$f")" "$f"
+        done
+        apply_patches "scripts/goodies/patches/f2fs/pixelos-f2fs/compat.patch" \
+                      "scripts/goodies/patches/f2fs/pixelos-f2fs/stock-defaults.patch" ;;
+esac
 
 # Camera ioctls: copy_from_user() failures were tested with "< 0" (never true),
 # and the CSIPHY/ICP acquire paths returned 0 after failing (ICP even after
@@ -528,13 +547,9 @@ apply_patches "scripts/goodies/patches/wlan/ce11-no-pktlog-bufs.patch"
 
 # f2fs: a directory xattr write (each mkdir's SELinux label) made the next fsync()
 # of any file a full checkpoint; upstream aaf8c0b9 checkpoints only when the
-# file's parent changed. crDroid already carries it.
+# file's parent changed. All ROMs now build the PixelOS f2fs, so one variant.
 echo "-- Applying f2fs checkpoint frequency fix..."
-case "$ROM_IMPORT" in
-    pixelos) apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint-pixelos.patch" ;;
-    crdroid) echo "-- crDroid already has it, skipping" ;;
-    *)       apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint.patch" ;;
-esac
+apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint-pixelos.patch"
 
 # PM QoS: kgsl adds and removes a CPU_DMA_LATENCY request around every ioctl.
 # Recompute only the CPUs a request can change, and on a change send an empty
@@ -713,6 +728,10 @@ fi
 # when the define is not found instead of silently doing nothing.
 echo "-- Fixing F2FS IO timeout..."
 F2FS_IO_TIMEOUT_RE='^(#define[[:space:]]+DEFAULT_IO_TIMEOUT[[:space:]]+\(msecs_to_jiffies\()([0-9]+)'
+# crDroid had 6 ms in its own f2fs; the updated f2fs starts from upstream 20 ms
+if [ "$ROM_IMPORT" = "crdroid" ]; then
+    sed -i -E "s/$F2FS_IO_TIMEOUT_RE/\\16/" fs/f2fs/f2fs.h
+fi
 F2FS_IO_TIMEOUT=$(sed -nE "s/$F2FS_IO_TIMEOUT_RE.*/\2/p" fs/f2fs/f2fs.h)
 if [ -z "$F2FS_IO_TIMEOUT" ]; then
     echo "Fatal: DEFAULT_IO_TIMEOUT not found in fs/f2fs/f2fs.h"

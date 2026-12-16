@@ -30,6 +30,8 @@ resolve() {
         LS_PATCHES_REF)            head_of TheSillyOk/kernel_ls_patches ;;
         ANYKERNEL3_REF)            head_of Drsexo/AnyKernel3 ;;
         NEUTRON_TAG)               neutron_tag ;;
+        # pinned by hand: the f2fs compat patches are made against this commit
+        PIXELOS_F2FS_REF)          sed -nE 's/^: "\$\{PIXELOS_F2FS_REF:=([^}]*)\}"/\1/p' "$LOCK" ;;
         *) echo "unknown key $1" >&2; return 1 ;;
     esac
 }
