@@ -255,6 +255,15 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/ufs/clk-gating-highpri.patch" ;;
 esac
 
+# qcacld pktlog: the device ini (gEnablePacketLog=1) makes it vmalloc a 10 MB
+# page-reserved ring at Wi-Fi start that stays empty (firmware pktlog needs
+# FEATURE_PKTLOG, off in user builds). PixelOS already builds it out.
+QCACLD_DEFCONFIG=drivers/staging/qcacld-3.0/configs/default_defconfig
+if grep -q '^CONFIG_REMOVE_PKT_LOG := n$' "$QCACLD_DEFCONFIG"; then
+    echo "-- Building qcacld without pktlog..."
+    sed -i 's/^CONFIG_REMOVE_PKT_LOG := n$/CONFIG_REMOVE_PKT_LOG := y/' "$QCACLD_DEFCONFIG"
+fi
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
