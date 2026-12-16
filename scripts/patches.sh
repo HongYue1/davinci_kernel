@@ -227,7 +227,9 @@ case "$ROM_IMPORT" in
         echo "-- Applying ufs-qcom PM QoS sysfs fix..."
         apply_patches "scripts/goodies/patches/ufs/pm-qos-sysfs.patch"
         # vote off by default (same latency, big cores sleep during writes)
-        apply_patches "scripts/goodies/patches/ufs/pm-qos-default-off.patch" ;;
+        apply_patches "scripts/goodies/patches/ufs/pm-qos-default-off.patch"
+        # turning the vote on during I/O must not leave it stuck on
+        apply_patches "scripts/goodies/patches/ufs/pm-qos-count.patch" ;;
 esac
 
 # RPM/RPMh sleep stats (/sys/power/system_sleep/stats, /sys/power/rpmh_stats/master_stats):
