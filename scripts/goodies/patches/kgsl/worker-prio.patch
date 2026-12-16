@@ -1,0 +1,18 @@
+msm: kgsl: Increase worker thread priority
+
+Same change as Sultan Alsawaf's efb1451a2e81 for the floral kernel: the kgsl worker runs the adreno dispatcher (retires finished commands, which signals the fences SurfaceFlinger waits on, and issues queued submissions), so it is on the frame path. At SCHED_FIFO 2 it ties with SurfaceFlinger, HWC and audio threads; give it the display commit threads' priority (16). PixelOS already has it.
+
+---
+diff --git a/drivers/gpu/msm/kgsl.c b/drivers/gpu/msm/kgsl.c
+index 23a394f..b90c92e 100644
+--- a/drivers/gpu/msm/kgsl.c
++++ b/drivers/gpu/msm/kgsl.c
+@@ -5223,7 +5223,7 @@ static void kgsl_core_exit(void)
+ static int __init kgsl_core_init(void)
+ {
+ 	int result = 0;
+-	struct sched_param param = { .sched_priority = 2 };
++	struct sched_param param = { .sched_priority = 16 };
+ 
+ 	place_marker("M - DRIVER KGSL Init");
+ 

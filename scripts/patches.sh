@@ -154,6 +154,13 @@ fi
 echo "-- Applying display/vsync-notify-off..."
 apply_patches "scripts/goodies/patches/display/vsync-notify-off/common.patch"
 
+# kgsl dispatcher worker at the display commit threads' FIFO priority (16, as
+# Sultan's floral and PixelOS) instead of 2, level with SurfaceFlinger/audio.
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying kgsl worker priority patch..."
+    apply_patches "scripts/goodies/patches/kgsl/worker-prio.patch"
+fi
+
 # Display: drop the sde encoder's 300 us CPU_DMA_LATENCY vote on CPU0-1 (held
 # them in WFI for every frame stream); PixelOS and crDroid ship without it.
 if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
