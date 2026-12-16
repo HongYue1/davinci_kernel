@@ -1,0 +1,23 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] i2c: qcom-geni: keep the per-message error check (PixelOS)
+
+PixelOS clears gi2c->err right after copying it to ret, which makes the
+"if (gi2c->err)" check that follows dead: a failed message (NACK, lost
+arbitration, timeout) no longer ends the transfer, the next message runs
+and its result overwrites ret, so i2c_transfer() can report success for
+a failed register write + read. Drop the line, as in LineageOS and CAF;
+gi2c->err is reset at the start and at the end of every transfer.
+
+---
+diff --git a/drivers/i2c/busses/i2c-qcom-geni.c b/drivers/i2c/busses/i2c-qcom-geni.c
+index 749fef013..a22c9cc29 100644
+--- a/drivers/i2c/busses/i2c-qcom-geni.c
++++ b/drivers/i2c/busses/i2c-qcom-geni.c
+@@ -882,7 +882,6 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
+ 		}
+ 
+ 		ret = gi2c->err;
+-		gi2c->err = 0;
+ 		if (gi2c->err) {
+ 			GENI_SE_ERR(gi2c->ipcl, true, gi2c->dev,
+ 				"i2c error :%d\n", gi2c->err);

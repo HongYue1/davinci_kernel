@@ -241,6 +241,13 @@ else
     apply_patches "scripts/goodies/patches/dm-verity/common.patch"
 fi
 
+# i2c-qcom-geni: PixelOS clears the transfer error right before checking it,
+# so a failed message no longer ends the transfer.
+if [ "$ROM_IMPORT" = "pixelos" ]; then
+    echo "-- Applying i2c-qcom-geni error check fix..."
+    apply_patches "scripts/goodies/patches/i2c/geni-err-pixelos.patch"
+fi
+
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
