@@ -181,6 +181,16 @@ fi
 echo "-- Applying Boeffla wakelock blocker patch..."
 apply_patches "scripts/goodies/patches/boeffla/boeffla.patch"
 
+# pinctrl-msm: relaxed MMIO where a data dependency or the lock already keeps
+# the order (Sultan); PixelOS has the first half, so it only gets the barriers
+# that keep dependent TLMM writes in order.
+echo "-- Applying pinctrl-msm relaxed MMIO..."
+if [ "$ROM_IMPORT" = "pixelos" ]; then
+    apply_patches "scripts/goodies/patches/pinctrl/msm-relaxed-mmio-pixelos.patch"
+else
+    apply_patches "scripts/goodies/patches/pinctrl/msm-relaxed-mmio.patch"
+fi
+
 # dm-verity: verify on a WQ_HIGHPRI workqueue, as upstream and the Android
 # common kernels do; every cold read of system/vendor/product waits for it.
 echo "-- Applying dm-verity high-priority workqueue patch..."
