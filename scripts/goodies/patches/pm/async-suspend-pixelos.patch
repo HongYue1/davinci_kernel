@@ -1,0 +1,20 @@
+From: Vincent Palomares <paillon@google.com>
+Subject: [PATCH] soc: qcom: icnss: async suspend/resume callbacks
+
+Make the icnss suspend/resume callbacks asynchronous, improving
+suspend/resume latency (Pixel 4a f727cd563b87). This tree already has
+the UFS and rotator parts.
+
+---
+diff -ruN a/drivers/soc/qcom/icnss.c b/drivers/soc/qcom/icnss.c
+--- a/drivers/soc/qcom/icnss.c
++++ b/drivers/soc/qcom/icnss.c
+@@ -3859,6 +3859,8 @@
+ 			goto out_unregister_ext_modem;
+ 	}
+ 
++	device_enable_async_suspend(dev);
++
+ 	spin_lock_init(&priv->event_lock);
+ 	spin_lock_init(&priv->on_off_lock);
+ 	mutex_init(&priv->dev_lock);
