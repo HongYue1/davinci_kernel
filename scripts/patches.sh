@@ -307,6 +307,11 @@ fi
 echo "-- Applying camera CAM_DBG stub..."
 apply_patches "scripts/goodies/patches/camera/dbg-stub.patch"
 
+# Elliptic ultrasound: no user copy under its IRQ-safe fifo lock, debug-level
+# logs for every DSP message (same files on all four ROMs)
+echo "-- Applying Elliptic ultrasound fixes..."
+apply_patches "scripts/goodies/patches/audio/elliptic-fixes.patch"
+
 # f2fs: stop the discard thread from waking every 50 ms on nearly full storage
 # when nothing is queued (upstream 2d721e608ca4; PixelOS already has it).
 if [ "$ROM_IMPORT" != "pixelos" ]; then
