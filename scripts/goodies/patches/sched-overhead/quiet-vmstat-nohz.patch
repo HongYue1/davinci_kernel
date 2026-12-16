@@ -1,6 +1,6 @@
 sched/idle: Move quiet_vmstate() into the NOHZ code
 
-Backport of upstream 62cb1188ed86 (Peter Zijlstra, v4.15): do_idle() called quiet_vmstat() on every idle entry, which folds this CPU's vmstat deltas into the global counters (refresh_cpu_vm_stats()) whenever any are pending, even for short idles that keep the tick. Do it only when the tick is actually stopped, as upstream and PixelOS do (TODO #190).
+Backport of upstream 62cb1188ed86 (Peter Zijlstra, v4.15): do_idle() called quiet_vmstat() on every idle entry, which folds this CPU's vmstat deltas into the global counters (refresh_cpu_vm_stats()) whenever any are pending, even for short idles that keep the tick. Do it only when the tick is actually stopped, as upstream and PixelOS do.
 
 ---
 diff --git a/kernel/sched/idle.c b/kernel/sched/idle.c
