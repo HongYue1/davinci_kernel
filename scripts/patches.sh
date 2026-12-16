@@ -613,6 +613,16 @@ fi
 # service's console path did (PixelOS printed every level at KERN_ERR).
 apply_patches "scripts/goodies/patches/wlan/qdf-trace-console-levels.patch"
 
+# qcacld-3.0 data path: six CLO fixes missing from all ROMs: TSO segment
+# skb reference counting when a copy engine send fails (72f846f20), a per-TID
+# lock for rx fragments against the key-install flush (8dceb03dc), firmware
+# input checks for the rx security type, offload msdu length and stats
+# confirmations (9404c9559, 7064d2f61, a125c3b7b), and the flow-control pool
+# deficit count (c07607873). One patch; it applies with offsets on crDroid and
+# PixelOS.
+echo "-- Applying qcacld data path CLO fixes..."
+apply_patches "scripts/goodies/patches/wlan/dp-clo-fixes.patch"
+
 # UFS clock-ungate work on a WQ_HIGHPRI queue (the first I/O after a 10 ms idle
 # gap waits for it); PixelOS and crDroid already have this.
 case "$ROM_IMPORT" in

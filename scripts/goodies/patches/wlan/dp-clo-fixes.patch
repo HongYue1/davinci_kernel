@@ -1,0 +1,267 @@
+--- a/drivers/staging/qcacld-3.0/core/dp/txrx/ol_tx_ll_fastpath.c
++++ b/drivers/staging/qcacld-3.0/core/dp/txrx/ol_tx_ll_fastpath.c
+@@ -383,14 +383,6 @@
+ 		 * pointer before the ce_send call.
+ 		 */
+ 		next = qdf_nbuf_next(msdu);
+-		/*
+-		 * Increment the skb->users count here, for this SKB, to make
+-		 * sure it will be freed only after receiving Tx completion
+-		 * of the last segment.
+-		 * Decrement skb->users count before sending last segment
+-		 */
+-		if (qdf_nbuf_is_tso(msdu) && segments)
+-			qdf_nbuf_inc_users(msdu);
+ 
+ 		/* init the current segment to the 1st segment in the list */
+ 		while (segments) {
+@@ -431,17 +423,6 @@
+ 			if (qdf_likely(tx_desc)) {
+ 				struct qdf_tso_seg_elem_t *next_seg;
+ 
+-				/*
+-				 * if this is a jumbo nbuf, then increment the
+-				 * number of nbuf users for each additional
+-				 * segment of the msdu. This will ensure that
+-				 * the skb is freed only after receiving tx
+-				 * completion for all segments of an nbuf.
+-				 */
+-				if (segments !=
+-					(msdu_info.tso_info.num_segs - 1))
+-					qdf_nbuf_inc_users(msdu);
+-
+ 				ol_tx_trace_pkt(msdu, tx_desc->id,
+ 						vdev->vdev_id);
+ 				/*
+@@ -457,17 +438,19 @@
+ 						sent_to_target = 1;
+ 					next_seg = msdu_info.tso_info.
+ 						curr_seg->next;
++					/*
++					 * If this is a jumbo nbuf, then increment the
++					 * number of nbuf users for each additional
++					 * segment of the msdu. This will ensure that
++					 * the skb is freed only after receiving tx
++					 * completion for all segments of an nbuf
++					 */
++					if (next_seg)
++						qdf_nbuf_inc_users(msdu);
+ 				} else {
+ 					next_seg = NULL;
+ 				}
+ 
+-				/* Decrement the skb-users count if segment
+-				 * is the last segment or the only segment
+-				 */
+-				if (tx_desc->pkt_type == OL_TX_FRM_TSO &&
+-				    segments == 0)
+-					qdf_nbuf_tx_free(msdu, 0);
+-
+ 				if ((ce_send_fast(pdev->ce_tx_hdl, msdu,
+ 						  ep_id,
+ 						  pkt_download_len) == 0)) {
+@@ -482,9 +465,12 @@
+ 						tso_info->curr_seg = next_seg;
+ 						ol_free_remaining_tso_segs(vdev,
+ 							&msdu_info, true);
+-						if (segments ==
+-						    (msdu_info.tso_info.num_segs
+-						     - 1))
++						/*
++						 * Revert the nbuf users
++						 * increment done for the
++						 * current segment
++						 */
++						if (next_seg)
+ 							qdf_nbuf_tx_free(
+ 							msdu,
+ 							QDF_NBUF_PKT_ERROR);
+@@ -514,14 +500,9 @@
+ 				 * If TSO packet, free associated
+ 				 * remaining TSO segment descriptors
+ 				 */
+-				if (qdf_nbuf_is_tso(msdu)) {
++				if (qdf_nbuf_is_tso(msdu))
+ 					ol_free_remaining_tso_segs(vdev,
+ 							&msdu_info, true);
+-					if (segments ==
+-					    (msdu_info.tso_info.num_segs - 1))
+-						qdf_nbuf_tx_free(msdu,
+-							 QDF_NBUF_PKT_ERROR);
+-				}
+ 				TXRX_STATS_MSDU_LIST_INCR(
+ 					pdev, tx.dropped.host_reject, msdu);
+ 				/* the list of unaccepted MSDUs */
+--- a/drivers/staging/qcacld-3.0/core/dp/txrx/ol_rx.c
++++ b/drivers/staging/qcacld-3.0/core/dp/txrx/ol_rx.c
+@@ -800,6 +800,13 @@
+ 	struct ol_txrx_peer_t *peer;
+ 	int sec_index, i;
+ 
++	if (sec_type >= htt_num_sec_types) {
++		ol_txrx_err(
++			"Invalid sec_type %d from FW for peer ID %d - skipping security inits",
++			sec_type, peer_id);
++		return;
++	}
++
+ 	peer = ol_txrx_peer_find_by_id(pdev, peer_id);
+ 	if (!peer) {
+ 		ol_txrx_err(
+@@ -1505,6 +1512,7 @@
+ 
+ 	for (tid = 0; tid < OL_TXRX_NUM_EXT_TIDS; tid++) {
+ 		ol_rx_reorder_init(&peer->tids_rx_reorder[tid], tid);
++		qdf_spinlock_create(&peer->tids_rx_reorder[tid].defrag_tid_lock);
+ 
+ 		/* invalid sequence number */
+ 		peer->tids_last_seq[tid] = IEEE80211_SEQ_MAX;
+@@ -1531,11 +1539,16 @@
+ void
+ ol_rx_peer_cleanup(struct ol_txrx_vdev_t *vdev, struct ol_txrx_peer_t *peer)
+ {
++	uint8_t tid;
++
+ 	peer->keyinstalled = 0;
+ 	peer->last_assoc_rcvd = 0;
+ 	peer->last_disassoc_rcvd = 0;
+ 	peer->last_deauth_rcvd = 0;
+ 	ol_rx_reorder_peer_cleanup(vdev, peer);
++
++	for (tid = 0; tid < OL_TXRX_NUM_EXT_TIDS; tid++)
++		qdf_spinlock_destroy(&peer->tids_rx_reorder[tid].defrag_tid_lock);
+ }
+ 
+ /*
+--- a/drivers/staging/qcacld-3.0/core/dp/htt/htt_rx_ll.c
++++ b/drivers/staging/qcacld-3.0/core/dp/htt/htt_rx_ll.c
+@@ -949,6 +949,16 @@
+ 	*fw_desc = HTT_RX_OFFLOAD_DELIVER_IND_MSDU_DESC_GET(*msdu_hdr);
+ 
+ 	qdf_nbuf_pull_head(buf, HTT_RX_OFFLOAD_DELIVER_IND_MSDU_HDR_BYTES);
++
++	if (qdf_unlikely(msdu_len > qdf_nbuf_len(buf))) {
++		__QDF_TRACE_RL(QDF_TRACE_LEVEL_ERROR, QDF_MODULE_ID_HTT,
++			       "%s: drop frame with invalid msdu len %u %zu",
++			       __func__, msdu_len, qdf_nbuf_len(buf));
++		htt_rx_desc_frame_free(pdev, buf);
++		*head_buf = *tail_buf = NULL;
++		return 1;
++	}
++
+ 	qdf_nbuf_set_pktlen(buf, msdu_len);
+ 	return 0;
+ }
+@@ -1001,6 +1011,16 @@
+ 	*fw_desc = HTT_RX_OFFLOAD_DELIVER_IND_MSDU_DESC_GET(*msdu_hdr);
+ 
+ 	qdf_nbuf_pull_head(buf, HTT_RX_OFFLOAD_DELIVER_IND_MSDU_HDR_BYTES);
++
++	if (qdf_unlikely(msdu_len > qdf_nbuf_len(buf))) {
++		__QDF_TRACE_RL(QDF_TRACE_LEVEL_ERROR, QDF_MODULE_ID_HTT,
++			       "%s: drop frame with invalid msdu len %u %zu",
++			       __func__, msdu_len, qdf_nbuf_len(buf));
++		htt_rx_desc_frame_free(pdev, buf);
++		*head_buf = *tail_buf = NULL;
++		return 1;
++	}
++
+ 	qdf_nbuf_set_pktlen(buf, msdu_len);
+ 	return 0;
+ }
+--- a/drivers/staging/qcacld-3.0/core/dp/htt/htt_t2h.c
++++ b/drivers/staging/qcacld-3.0/core/dp/htt/htt_t2h.c
+@@ -506,6 +506,12 @@
+ 		uint8_t cookie;
+ 		uint8_t *stats_info_list;
+ 
++		if (qdf_nbuf_len(htt_t2h_msg) < (4 * sizeof(*msg_word))) {
++			qdf_print("invalid nbuff len");
++			WARN_ON(1);
++			break;
++		}
++
+ 		cookie = *(msg_word + 1);
+ 
+ 		stats_info_list = (uint8_t *) (msg_word + 3);
+--- a/drivers/staging/qcacld-3.0/core/dp/txrx/ol_rx_defrag.c
++++ b/drivers/staging/qcacld-3.0/core/dp/txrx/ol_rx_defrag.c
+@@ -392,6 +392,7 @@
+ 	struct ol_rx_reorder_array_elem_t *rx_reorder_array_elem;
+ 	int seq;
+ 
++	qdf_spin_lock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
+ 	seq = seq_num & peer->tids_rx_reorder[tid].win_sz_mask;
+ 	rx_reorder_array_elem = &peer->tids_rx_reorder[tid].array[seq];
+ 	if (rx_reorder_array_elem->head) {
+@@ -399,6 +400,7 @@
+ 		rx_reorder_array_elem->head = NULL;
+ 		rx_reorder_array_elem->tail = NULL;
+ 	}
++	qdf_spin_unlock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
+ }
+ 
+ /*
+@@ -451,6 +453,8 @@
+ 		return;
+ 	}
+ 
++	qdf_spin_lock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
++
+ 	if ((!more_frag) && (!fragno) && (!rx_reorder_array_elem->head)) {
+ 		rx_reorder_array_elem->head = frag;
+ 		rx_reorder_array_elem->tail = frag;
+@@ -458,6 +462,7 @@
+ 		ol_rx_defrag(pdev, peer, tid, rx_reorder_array_elem->head);
+ 		rx_reorder_array_elem->head = NULL;
+ 		rx_reorder_array_elem->tail = NULL;
++		qdf_spin_unlock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
+ 		return;
+ 	}
+ 	if (rx_reorder_array_elem->head) {
+@@ -502,6 +507,8 @@
+ 			now_ms + pdev->rx.defrag.timeout_ms;
+ 		ol_rx_defrag_waitlist_add(peer, tid);
+ 	}
++
++	qdf_spin_unlock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
+ }
+ 
+ /*
+--- a/drivers/staging/qcacld-3.0/core/dp/txrx/ol_rx_reorder.c
++++ b/drivers/staging/qcacld-3.0/core/dp/txrx/ol_rx_reorder.c
+@@ -508,8 +508,10 @@
+ 	int tid;
+ 
+ 	for (tid = 0; tid < OL_TXRX_NUM_EXT_TIDS; tid++) {
++		qdf_spin_lock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
+ 		ol_rx_reorder_flush(vdev, peer, tid, 0, 0,
+ 				    htt_rx_flush_discard);
++		qdf_spin_unlock_bh(&peer->tids_rx_reorder[tid].defrag_tid_lock);
+ 	}
+ 	OL_RX_REORDER_TIMEOUT_PEER_CLEANUP(peer);
+ }
+--- a/drivers/staging/qcacld-3.0/core/dp/txrx/ol_txrx_types.h
++++ b/drivers/staging/qcacld-3.0/core/dp/txrx/ol_txrx_types.h
+@@ -1382,6 +1382,11 @@
+ 	struct ol_rx_reorder_array_elem_t *array;
+ 	/* base - single rx reorder element used for non-aggr cases */
+ 	struct ol_rx_reorder_array_elem_t base;
++	/* serializes defrag array head/tail access against concurrent
++	 * RX-thread fragment insertion and control-path frag flush
++	 * (e.g. peer_flush_frags on key install)
++	 */
++	qdf_spinlock_t defrag_tid_lock;
+ #if defined(QCA_SUPPORT_OL_RX_REORDER_TIMEOUT)
+ 	struct ol_rx_reorder_timeout_list_elem_t timeout;
+ #endif
+--- a/drivers/staging/qcacld-3.0/core/dp/txrx/ol_txrx_flow_control.c
++++ b/drivers/staging/qcacld-3.0/core/dp/txrx/ol_txrx_flow_control.c
+@@ -1035,6 +1035,7 @@
+ 				desc_move_count : dst_pool->deficient_desc;
+ 
+ 			desc_move_count -= temp_count;
++			dst_pool->deficient_desc -= temp_count;
+ 			for (i = 0; i < temp_count; i++) {
+ 				tx_desc = &temp_list->tx_desc;
+ 				temp_list = temp_list->next;
