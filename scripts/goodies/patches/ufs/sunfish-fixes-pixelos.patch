@@ -1,0 +1,59 @@
+Subject: [PATCH] scsi: ufs: error path fixes from the Pixel 4a kernel
+
+- clock scaling: a failed hibern8 enter/exit returned with clk_scaling_lock
+  held for write and SCSI requests blocked (9181a1956647)
+- ufshcd_read_desc_param(): reject param_offset + param_size beyond the
+  descriptor length instead of copying past the buffer (1a43f4579e9d)
+- suspend: stop when disabling auto bkops fails (0c7830e9fc29)
+
+From Google's android-msm-sunfish-4.14 kernel.
+
+---
+--- a/drivers/scsi/ufs/ufshcd.c
++++ b/drivers/scsi/ufs/ufshcd.c
+@@ -1821,9 +1821,9 @@
+ 	if (ufshcd_is_auto_hibern8_supported(hba) &&
+ 	    hba->hibern8_on_idle.is_enabled) {
+ 		ret = ufshcd_uic_hibern8_enter(hba);
++		/* link will be bad state so no need to scale_up_gear */
+ 		if (ret)
+-			/* link will be bad state so no need to scale_up_gear */
+-			return ret;
++			goto clk_scaling_unprepare;
+ 		ufshcd_custom_cmd_log(hba, "Hibern8-entered");
+ 	}
+ 
+@@ -1835,9 +1835,9 @@
+ 	if (ufshcd_is_auto_hibern8_supported(hba) &&
+ 	    hba->hibern8_on_idle.is_enabled) {
+ 		ret = ufshcd_uic_hibern8_exit(hba);
++		/* link will be bad state so no need to scale_up_gear */
+ 		if (ret)
+-			/* link will be bad state so no need to scale_up_gear */
+-			return ret;
++			goto clk_scaling_unprepare;
+ 		ufshcd_custom_cmd_log(hba, "Hibern8-Exited");
+ 	}
+ 
+@@ -4645,6 +4645,9 @@
+ 	}
+ 
+ 	/* Check whether we need temp memory */
++	if (param_offset + param_size > buff_len)
++		return -EINVAL;
++
+ 	if (param_offset != 0 || param_size < buff_len) {
+ 		desc_buf = kmalloc(buff_len, GFP_KERNEL);
+ 		if (!desc_buf)
+@@ -10295,7 +10298,10 @@
+ 	     ((ufshcd_is_runtime_pm(pm_op) && !hba->auto_bkops_enabled) ||
+ 	       !ufshcd_is_runtime_pm(pm_op))) {
+ 		/* ensure that bkops is disabled */
+-		ufshcd_disable_auto_bkops(hba);
++		ret = ufshcd_disable_auto_bkops(hba);
++		if (ret)
++			goto enable_gating;
++
+ 		ret = ufshcd_set_dev_pwr_mode(hba, req_dev_pwr_mode);
+ 		if (ret)
+ 			goto enable_gating;

@@ -678,6 +678,20 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/ufs/queuecommand-holds.patch" ;;
 esac
 
+# UFS error paths from Google's Pixel 4a kernel: clock scaling returned with
+# clk_scaling_lock held after a failed hibern8 enter/exit, descriptor reads
+# could copy past the descriptor, reset and restore lost a runtime PM count,
+# and suspend went on after auto bkops failed to turn off. PixelOS has the
+# runtime PM fix; crDroid has all four.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying UFS error path fixes..."
+        apply_patches "scripts/goodies/patches/ufs/sunfish-fixes.patch" ;;
+    pixelos)
+        echo "-- Applying UFS error path fixes..."
+        apply_patches "scripts/goodies/patches/ufs/sunfish-fixes-pixelos.patch" ;;
+esac
+
 # qcacld DP trace: built in and on by default, it takes one global spinlock per
 # Wi-Fi tx/rx packet and parses each tx completion for DNS, for a ring that is
 # only readable through debugfs (off). PixelOS already builds it out.
