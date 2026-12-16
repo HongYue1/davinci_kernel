@@ -1,0 +1,79 @@
+Subject: [PATCH] qcacmn: bound the MBSSID element walks in scan parsing
+
+util_gen_new_ie() read an element's length byte before checking that
+the element header was still inside the buffer, in both the
+transmitted-IE and the subelement loop, and compared vendor OUIs
+without checking the element lengths. util_scan_parse_mbssid() read the
+MaxBSSID indicator before the length check and shifted by any value.
+Check the header first and stop at the end as cfg80211_gen_new_ie()
+does, and accept only indicators 1..8 like cfg80211.
+
+---
+--- a/drivers/staging/qca-wifi-host-cmn/umac/scan/dispatcher/src/wlan_scan_utils_api.c
++++ b/drivers/staging/qca-wifi-host-cmn/umac/scan/dispatcher/src/wlan_scan_utils_api.c
+@@ -1758,7 +1758,9 @@
+ 	tmp_old = util_scan_find_ie(WLAN_ELEMID_SSID, ie, ielen);
+ 	tmp_old = (tmp_old) ? tmp_old + tmp_old[1] + 2 : ie;
+ 
+-	while (tmp_old + tmp_old[1] + 2 - ie <= ielen) {
++	/* tmp_old[1] is only read while the element header is inside ie */
++	while ((tmp_old + 2 - ie) <= ielen &&
++	       (tmp_old + tmp_old[1] + 2 - ie) <= ielen) {
+ 		if (tmp_old[0] == 0) {
+ 			tmp_old++;
+ 			continue;
+@@ -1786,7 +1788,8 @@
+ 			tmp_rem_len = subie_len - (tmp - sub_copy);
+ 			if (tmp_old[0] == WLAN_ELEMID_VENDOR &&
+ 			    tmp_rem_len >= 7) {
+-				if (!qdf_mem_cmp(tmp_old + 2, tmp + 2, 5)) {
++				if (tmp_old[1] >= 5 && tmp[1] >= 5 &&
++				    !qdf_mem_cmp(tmp_old + 2, tmp + 2, 5)) {
+ 					/* same vendor ie, copy from
+ 					 * subelement
+ 					 */
+@@ -1815,7 +1818,7 @@
+ 			}
+ 		}
+ 
+-		if (tmp_old + tmp_old[1] + 2 - ie == ielen)
++		if (tmp_old + tmp_old[1] + 2 - ie >= ielen)
+ 			break;
+ 
+ 		tmp_old += tmp_old[1] + 2;
+@@ -1825,7 +1828,8 @@
+ 	 * copied to new ie, skip ssid, capability, bssid-index ie
+ 	 */
+ 	tmp_new = sub_copy;
+-	while (tmp_new + tmp_new[1] + 2 - sub_copy <= subie_len) {
++	while ((tmp_new + 2 - sub_copy) <= subie_len &&
++	       (tmp_new + tmp_new[1] + 2 - sub_copy) <= subie_len) {
+ 		if (!(tmp_new[0] == WLAN_ELEMID_NONTX_BSSID_CAP ||
+ 		      tmp_new[0] == WLAN_ELEMID_SSID ||
+ 		      tmp_new[0] == WLAN_ELEMID_MULTI_BSSID_IDX ||
+@@ -1835,7 +1839,7 @@
+ 				pos += tmp_new[1] + 2;
+ 			}
+ 		}
+-		if (tmp_new + tmp_new[1] + 2 - sub_copy == subie_len)
++		if (tmp_new + tmp_new[1] + 2 - sub_copy >= subie_len)
+ 			break;
+ 		tmp_new += tmp_new[1] + 2;
+ 	}
+@@ -1885,11 +1889,14 @@
+ 		if (!tmp)
+ 			break;
+ 
+-		mbssid_info.profile_count = 1 << tmp[2];
+-		mbssid_end_pos = tmp + tmp[1] + 2;
+ 		/* Skip Element ID, Len, MaxBSSID Indicator */
+ 		if (tmp[1] < 4)
+ 			break;
++		/* MaxBSSID Indicator is 1..8 (as cfg80211 checks) */
++		if (tmp[2] < 1 || tmp[2] > 8)
++			break;
++		mbssid_info.profile_count = 1 << tmp[2];
++		mbssid_end_pos = tmp + tmp[1] + 2;
+ 		for (subelement = tmp + 3; subelement < mbssid_end_pos - 1;
+ 		     subelement += 2 + subelement[1]) {
+ 			subie_len = subelement[1];

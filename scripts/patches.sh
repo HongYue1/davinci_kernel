@@ -617,6 +617,11 @@ apply_patches "scripts/goodies/patches/thermal/relaxed-poll.patch"
 # 'connection in progress' gate never looked at the hotspot interface.
 echo "-- Applying qcacld adapter iterate fix..."
 apply_patches "scripts/goodies/patches/wlan/adapter-iterate-all.patch"
+# qcacmn scan: MBSSID beacon parsing read element lengths past the IE buffer
+# and the MaxBSSID indicator before the length check (any AP in range); walk
+# the elements like cfg80211 does. Same code on all ROMs.
+echo "-- Applying qcacmn MBSSID parsing bounds..."
+apply_patches "scripts/goodies/patches/wlan/scan-mbssid-bounds.patch"
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
