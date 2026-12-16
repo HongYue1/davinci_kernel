@@ -247,6 +247,15 @@ case "$ROM_IMPORT" in
     *)       apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint.patch" ;;
 esac
 
+# qca-wifi-host-cmn logging service: every WLAN log line was also copied into a
+# 532 KB static netlink pool and broadcast for cnss_diag by its own thread, on
+# top of the dmesg print. PixelOS builds it out.
+QCACLD_CFG=drivers/staging/qcacld-3.0/configs/default_defconfig
+if grep -q '^CONFIG_WLAN_LOGGING_SOCK_SVC := y$' "$QCACLD_CFG"; then
+    echo "-- Building qcacld without the netlink logging service..."
+    sed -i 's/^CONFIG_WLAN_LOGGING_SOCK_SVC := y$/CONFIG_WLAN_LOGGING_SOCK_SVC := n/' "$QCACLD_CFG"
+fi
+
 # UFS clock-ungate work on a WQ_HIGHPRI queue (the first I/O after a 10 ms idle
 # gap waits for it); PixelOS and crDroid already have this.
 case "$ROM_IMPORT" in
