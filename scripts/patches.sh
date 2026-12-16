@@ -163,6 +163,14 @@ if [ "$ROM_IMPORT" != "pixelos" ]; then
     apply_patches "scripts/goodies/patches/sched-overhead/quiet-vmstat-nohz.patch"
 fi
 
+# schedutil: the forced update after a cpufreq limits change (next_freq =
+# UINT_MAX) was held back by down_rate_limit_us as if it were a decrease, so
+# DVFS froze for up to 20 ms after every boost. PixelOS has the mainline code.
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying schedutil limits-change rate limit fix..."
+    apply_patches "scripts/goodies/patches/schedutil/$ROM_IMPORT-limits.patch"
+fi
+
 # memlat: one parallel IPI per busy CPU instead of one synchronous IPI per
 # perf event (LOS and DerpFest share the stock CAF driver; crDroid and
 # PixelOS carry a different, already optimised version)
@@ -352,6 +360,16 @@ fi
 echo "-- Applying camera CAM_DBG stub..."
 apply_patches "scripts/goodies/patches/camera/dbg-stub.patch"
 
+# AFE APR callback: the rest of CLO's payload size checks (only the V3 part is
+# in the trees) and a size check for ultrasound replies. After the PixelOS
+# series above, which brings PixelOS's q6afe.c to the LOS state.
+echo "-- Applying q6afe payload size checks..."
+apply_patches "scripts/goodies/patches/audio/q6afe-payload-size.patch"
+# Elliptic ultrasound: no user copy under its IRQ-safe fifo lock, debug-level
+# logs for every DSP message (same files on all four ROMs)
+echo "-- Applying Elliptic ultrasound fixes..."
+apply_patches "scripts/goodies/patches/audio/elliptic-fixes.patch"
+
 # f2fs: stop the discard thread from waking every 50 ms on nearly full storage
 # when nothing is queued (upstream 2d721e608ca4; PixelOS already has it).
 if [ "$ROM_IMPORT" != "pixelos" ]; then
@@ -478,6 +496,10 @@ apply_patches "scripts/goodies/patches/kernel/taskstats2-foreach-attr.patch"
 # queued twice, and a NULL endpoint descriptor in giveback after a disable.
 echo "-- Applying dwc3 crash fixes..."
 apply_patches "scripts/goodies/patches/usb/dwc3-crashfix.patch"
+# icnss: regulator power-on error unwind disabled the regulator that failed
+# to enable (unbalanced disable on a shared rail; all ROMs)
+echo "-- Applying icnss regulator unwind fix..."
+apply_patches "scripts/goodies/patches/wlan/icnss-vreg-unwind.patch"
 # ALSA pcm volume/usr controls: snd_ctl_add() already frees the control info
 # on failure, so the error path must not free it again. Same file on all ROMs.
 echo "-- Applying ALSA pcm control error-path fix..."
@@ -511,6 +533,23 @@ echo "-- Enabling RPM sleep stats without debugfs..."
 sed -i '/^config QTI_RPM_STATS_LOG$/,/^config /{/depends on DEBUG_FS/d}' drivers/soc/qcom/Kconfig
 echo "CONFIG_QTI_RPM_STATS_LOG=y" >> $MAIN_DEFCONFIG
 
+# techpack/audio: sm6150auto.conf builds the external Tavil WCD934x codec (with
+# its MBHC, DSD, DSP manager, SPI and glink-spi parts) and the WSA881x smart amp;
+# davinci's DT has none of them (bolero + wcd937x + TFA9874) and the machine
+# driver has stubs. PixelOS keeps WSA881x: its wsa881x.h stubs do not compile.
+AUDIO_CFG=techpack/audio/config
+AUDIO_TRIM="SND_SOC_WCD934X SND_SOC_WCD934X_MBHC SND_SOC_WCD934X_DSD SND_SOC_WCD_DSP_MGR SND_SOC_WCD_SPI MSM_GLINK_SPI_XPRT WCD_DSP_GLINK"
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    AUDIO_TRIM="$AUDIO_TRIM SND_SOC_WSA881X"
+fi
+if [ -f "$AUDIO_CFG/sm6150auto.conf" ]; then
+    echo "-- Building techpack/audio without the external codec drivers..."
+    for o in $AUDIO_TRIM; do
+        sed -i "/^CONFIG_${o}=y$/d" "$AUDIO_CFG/sm6150auto.conf"
+        sed -i "/^#define CONFIG_${o} 1$/d" "$AUDIO_CFG/sm6150autoconf.h"
+    done
+fi
+
 # rpmh_write_batch(): check each active set's complete bit at that set's own
 # offset (the loop added the next set's size). Same rpmh.c on all 4 ROMs.
 echo "-- Applying rpmh batch check fix..."
@@ -519,6 +558,10 @@ apply_patches "scripts/goodies/patches/rpmh/batch-complete-check.patch"
 # of NULL (use after free on the next vote). Same code on all 4 ROMs.
 echo "-- Applying msm_bus registration fix..."
 apply_patches "scripts/goodies/patches/msm_bus/register-adhoc-uaf.patch"
+# icnss: PM count and wakeup source changed without a lock, so a relax could
+# drop the wakeup source while an event was in flight (all ROMs)
+echo "-- Applying icnss PM lock fix..."
+apply_patches "scripts/goodies/patches/wlan/icnss-pm-lock.patch"
 # qca-wifi-host-cmn: with pktlog compiled out (REMOVE_PKT_LOG), post no rx
 # buffers on the Adrastea pktlog copy engine (CE11): 511 skbs (~1.3 MB) and
 # their SMMU mappings were held for a pipe that never receives anything.
@@ -535,6 +578,13 @@ case "$ROM_IMPORT" in
     crdroid) echo "-- crDroid already has it, skipping" ;;
     *)       apply_patches "scripts/goodies/patches/f2fs/xattr-checkpoint.patch" ;;
 esac
+
+# qca-wifi-host-cmn: two CLO fixes missing from all ROMs. HTC's send-queue
+# overflow path unmapped HTT packets it then sent again (SMMU fault; CLO
+# ade01cf0d), and wbuff_buff_put() indexed its module/pool arrays with slot
+# bits from the skb without a bounds check (CLO 7be08f157).
+echo "-- Applying qca-wifi-host-cmn CLO fixes..."
+apply_patches "scripts/goodies/patches/wlan/cmn-clo-fixes.patch"
 
 # PM QoS: kgsl adds and removes a CPU_DMA_LATENCY request around every ioctl.
 # Recompute only the CPUs a request can change, and on a change send an empty
@@ -579,6 +629,11 @@ fi
 # its 2 s wakelock (same code on all 4 ROMs; later CAF has the break).
 echo "-- Applying qcacld WoW roam preauth wakelock fix..."
 apply_patches "scripts/goodies/patches/wlan/wow-roam-preauth-wakelock.patch"
+# qcacld-3.0: bound the CSA wrapper IE walk and clear the reassoc response
+# pointer before its failure-path free (CLO ef839810, 2ef5cda3). Same code on
+# all ROMs.
+echo "-- Applying qcacld CSA wrapper and reassoc reject fixes..."
+apply_patches "scripts/goodies/patches/wlan/csa-wrapper-reassoc-fixes.patch"
 # qcacld SAP assoc confirm: a failed BSSID lookup left the session id unset
 # (LOS/DerpFest) or leaked the confirm's IEs (PixelOS/crDroid return early).
 case "$ROM_IMPORT" in
@@ -617,6 +672,15 @@ apply_patches "scripts/goodies/patches/thermal/relaxed-poll.patch"
 # 'connection in progress' gate never looked at the hotspot interface.
 echo "-- Applying qcacld adapter iterate fix..."
 apply_patches "scripts/goodies/patches/wlan/adapter-iterate-all.patch"
+# qcacld-3.0: bounds checks on received RMF deauth/disassoc and FILS auth frames
+# (CLO 5ad81686, 2ba480bc). Same code on all ROMs; crDroid has an extra check
+# next to the FILS compare, so it gets its own copy.
+echo "-- Applying qcacld LIM frame bounds checks..."
+if [ "$ROM_IMPORT" = "crdroid" ]; then
+    apply_patches "scripts/goodies/patches/wlan/lim-rmf-fils-bounds-crdroid.patch"
+else
+    apply_patches "scripts/goodies/patches/wlan/lim-rmf-fils-bounds.patch"
+fi
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
@@ -636,6 +700,8 @@ fi
 echo "CONFIG_EROFS_FS_PCPU_KTHREAD=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_EROFS_FS_PCPU_KTHREAD_HIPRI=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KALLSYMS_ALL=y" >> $MAIN_DEFCONFIG
+# f2fs compression (+ LZ4 below): PixelOS mounts /data with it, so it is
+# REQUIRED in config-expect.txt; do not drop it as unused on the other ROMs.
 echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $MAIN_DEFCONFIG
 # ARMv8 CRC32/PMULL crc32 + crc32c: f2fs and ext4 metadata checksums go through
 # the crypto API, generic table code otherwise
@@ -674,6 +740,14 @@ echo "CONFIG_PELT_UTIL_HALFLIFE_16=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_NETFILTER_XT_TARGET_HL=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_USB_CONFIGFS_F_HID=y" >> $MAIN_DEFCONFIG
 
+# Inline spin/read/write lock fast paths also with PREEMPT (PixelOS and crDroid
+# already select them): no call/return around every lock and unlock
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying spinlock inlining..."
+        apply_patches "scripts/goodies/patches/arm64/inline-spinlocks.patch" ;;
+esac
+
 # Skip dead congestion-control modules
 echo "CONFIG_TCP_CONG_BIC=n" >> $MAIN_DEFCONFIG
 echo "CONFIG_TCP_CONG_HTCP=n" >> $MAIN_DEFCONFIG
@@ -682,8 +756,27 @@ echo "CONFIG_TCP_CONG_WESTWOOD=n" >> $MAIN_DEFCONFIG
 # Checkpoint/restore
 echo "CONFIG_CHECKPOINT_RESTORE=y" >> $MAIN_DEFCONFIG
 
+# 64-byte cache lines: Kryo 4xx L1/L2/L3 lines and the cache writeback granule are
+# 64 bytes, but LOS/DerpFest/PixelOS keep L1_CACHE_SHIFT 7, so ARCH_DMA_MINALIGN and
+# KMALLOC_MIN_SIZE are 128 (no kmalloc-8..96 caches: every small kmalloc takes 128 B)
+# and cacheline-aligned data is padded to 128. crDroid's tree already uses 6.
+CACHE_H=arch/arm64/include/asm/cache.h
+if grep -qE '^#define L1_CACHE_SHIFT[[:space:]]+7$' "$CACHE_H"; then
+    echo "-- Setting L1_CACHE_SHIFT to 6 (64-byte lines)..."
+    sed -i -E 's/^(#define L1_CACHE_SHIFT[[:space:]]+)7$/\1(6)/' "$CACHE_H"
+fi
+grep -qE '^#define L1_CACHE_SHIFT[[:space:]]+\(?6\)?$' "$CACHE_H" \
+    || die "$CACHE_H: L1_CACHE_SHIFT is not 6"
+
 # ARMv8.1 LSE atomics (A76 + A55 both have them; LL/SC fallback patched out at boot)
 echo "CONFIG_ARM64_LSE_ATOMICS=y" >> $MAIN_DEFCONFIG
+# LSE atomics on a cold line are slower than LL/SC on Kryo 4xx unless the operand
+# is prefetched for store first (prfm pstl1strm, as the LL/SC versions already do)
+echo "-- Applying LSE atomics operand prefetch..."
+case "$ROM_IMPORT" in
+    lineageos|derpfest) apply_patches "scripts/goodies/patches/arm64/lse-prefetch/lineageos.patch" ;;
+    *)                  apply_patches "scripts/goodies/patches/arm64/lse-prefetch/crdroid.patch" ;;
+esac
 
 # 32-bit vDSO (patched in above for LOS/DerpFest/crDroid, already in PixelOS)
 echo "CONFIG_COMPAT_VDSO=y" >> $MAIN_DEFCONFIG
@@ -695,6 +788,10 @@ echo "-- Applying CPU tuning..."
 # -mtune matters on crDroid, whose arch Makefile adds -mtune=cortex-a76: clang
 # takes the tuning from -mtune over -mcpu, and the last -mtune wins.
 sed -i '$ a\KBUILD_CFLAGS += -mcpu=cortex-a55 -mtune=cortex-a55' Makefile
+# Kryo 4xx Gold r13p14 is Cortex-A76 r1p0: erratum 1286807 (a read can still use a
+# translation after TLBI+DSB on break-before-make). CAF lists the part but leaves
+# the option off; upstream enables it by default. Repeats every TLBI once more.
+echo "CONFIG_ARM64_ERRATUM_1286807=y" >> $MAIN_DEFCONFIG
 
 # ThinLTO import limit: the 4.14 Makefile puts -mllvm -import-instr-limit=5 into
 # KBUILD_LDFLAGS, a 4.19+ name that 4.14 never reads, so the LTO link runs with

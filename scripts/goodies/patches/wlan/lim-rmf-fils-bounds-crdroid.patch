@@ -1,0 +1,91 @@
+qcacld-3.0: bounds checks in RMF disconnect and FILS auth parsing
+
+Backport of CLO qcacld-3.0 5ad81686 (a deauth/disassoc frame shorter than the MMIE underflowed the extracted length in lim_process_rmf_disconnect_frame()) and 2ba480bc (lim_get_auth_tag_len() returned -EINVAL as uint8_t, 234, and lim_process_auth_wrapped_data() compared 234 bytes). Also reject wrapped data shorter than its fixed header or with no cryptosuite byte left after the EAP TLVs, and fail when the tag length does not match instead of comparing against a hash that was never computed.
+
+---
+diff --git a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_api.c b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_api.c
+index 44175b47c..aa4ce8113 100644
+--- a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_api.c
++++ b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_api.c
+@@ -2433,6 +2433,13 @@ uint8_t *lim_process_rmf_disconnect_frame(struct mac_context *mac,
+ 	mmie_len = (mgmtcipherset & (1 << WLAN_CRYPTO_CIPHER_AES_CMAC) ?
+ 		    cds_get_mmie_size() : cds_get_gmac_mmie_size());
+ 
++	if (deauth_disassoc_frame_len < mmie_len) {
++		pe_err("Frame len %d less than MMIE len %d",
++		       deauth_disassoc_frame_len, mmie_len);
++		*extracted_length = 0;
++		return NULL;
++	}
++
+ 	efrm = orig_ptr + deauth_disassoc_frame_len;
+ 	if (!mac->pmf_offload &&
+ 	    !wlan_crypto_is_mmie_valid(session->vdev, orig_ptr, efrm)) {
+diff --git a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_fils.c b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_fils.c
+index 7a696973e..95807d0d3 100644
+--- a/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_fils.c
++++ b/drivers/staging/qcacld-3.0/core/mac/src/pe/lim/lim_process_fils.c
+@@ -72,7 +72,7 @@ static int lim_get_crypto_digest_len(uint8_t *type)
+  *
+  * Return: tag length
+  */
+-static uint8_t lim_get_auth_tag_len(enum fils_erp_cryptosuite crypto_suite)
++static int lim_get_auth_tag_len(enum fils_erp_cryptosuite crypto_suite)
+ {
+ 	switch (crypto_suite) {
+ 	case HMAC_SHA256_64:
+@@ -816,7 +816,7 @@ static QDF_STATUS lim_process_auth_wrapped_data(struct pe_session *pe_session,
+ 	uint32_t remaining_len = data_len, new_len;
+ 	uint8_t *input_data[1];
+ 	uint32_t input_len[1];
+-	uint8_t auth_tag_len;
++	int auth_tag_len;
+ 
+ 	fils_info = pe_session->fils_info;
+ 	input_data[0] = wrapped_data;
+@@ -825,6 +825,12 @@ static QDF_STATUS lim_process_auth_wrapped_data(struct pe_session *pe_session,
+ 	if (!fils_info)
+ 		return QDF_STATUS_E_FAILURE;
+ 
++	/* code, identifier, length, type, flags, sequence, cryptosuite */
++	if (data_len < 9) {
++		pe_err("wrapped data too short %u", data_len);
++		return QDF_STATUS_E_INVAL;
++	}
++
+ 	pe_debug("trying to process the wrappped data");
+ 
+ 	code = *wrapped_data;
+@@ -867,12 +873,21 @@ static QDF_STATUS lim_process_auth_wrapped_data(struct pe_session *pe_session,
+ 
+ 	wrapped_data += remaining_len - new_len;
+ 	remaining_len = new_len;
++	if (!remaining_len) {
++		pe_err("no cryptosuite after the EAP TLVs");
++		return QDF_STATUS_E_INVAL;
++	}
+ 	/* Remove cryptosuite */
+ 	crypto = *wrapped_data;
+ 	wrapped_data++;
+ 	remaining_len--;
+ 
+ 	auth_tag_len = lim_get_auth_tag_len(crypto);
++	if (auth_tag_len < 0 || (uint32_t)auth_tag_len > remaining_len) {
++		pe_err("invalid auth tag len %d remaining %u", auth_tag_len,
++		       remaining_len);
++		return QDF_STATUS_E_INVAL;
++	}
+ 	input_len[0] -= auth_tag_len;
+ 	/* if we have auth tag remaining */
+ 	if (remaining_len == auth_tag_len) {
+@@ -882,8 +897,10 @@ static QDF_STATUS lim_process_auth_wrapped_data(struct pe_session *pe_session,
+ 				SINGLE_ELEMENT_HASH_CNT,
+ 				input_data, input_len, hash);
+ 	} else {
++		/* no tag to check against: do not compare with an unset hash */
+ 		pe_err("invalid remaining len %d",
+ 			remaining_len);
++		return QDF_STATUS_E_FAILURE;
+ 	}
+ 
+ 	if (sizeof(hash) < auth_tag_len) {

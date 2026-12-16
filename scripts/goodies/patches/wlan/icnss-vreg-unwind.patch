@@ -1,0 +1,24 @@
+Subject: [PATCH] soc: qcom: icnss: do not disable the regulator that failed to enable
+
+icnss_vreg_on() unwound from the index that failed, so it called
+regulator_disable() on a regulator it never enabled (unbalanced disable,
+which can switch off a rail another consumer still holds). Drop only the
+load and voltage votes of the failed one and disable the ones before it.
+
+---
+--- a/drivers/soc/qcom/icnss.c
++++ b/drivers/soc/qcom/icnss.c
+@@ -444,7 +444,12 @@
+ 	if (!ret)
+ 		return 0;
+ 
+-	for (; i >= 0; i--) {
++	/* the failed one was not enabled: drop only its votes */
++	vreg_info = &priv->vreg_info[i];
++	regulator_set_load(vreg_info->reg, 0);
++	regulator_set_voltage(vreg_info->reg, 0, vreg_info->max_v);
++
++	for (i--; i >= 0; i--) {
+ 		vreg_info = &priv->vreg_info[i];
+ 
+ 		if (!vreg_info->reg)
