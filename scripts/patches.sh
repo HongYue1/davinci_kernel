@@ -51,6 +51,13 @@ apply_patches "scripts/goodies/patches/cake/cake.patch"
 echo "-- Applying fgetpriority patch..."
 apply_patches "scripts/goodies/patches/fgetpriority/find_user-blind.patch"
 
+# gt9886 touch: a failed frame read or a gesture IRQ re-reported the previous frame
+echo "-- Applying goodix touch stale event fix..."
+case "$ROM_IMPORT" in
+    lineageos|derpfest) apply_patches "scripts/goodies/patches/input/goodix-stale-event.patch" ;;
+    *)                  apply_patches "scripts/goodies/patches/input/goodix-stale-event-crdroid.patch" ;;
+esac
+
 # Restart crashed subsystems instead of panicking the kernel
 SSR_REPO="https://github.com/tbyool/android_kernel_xiaomi_sm6150/commit"
 SSR_PATCH1="$SSR_REPO/a96d75e8fae4.patch"
