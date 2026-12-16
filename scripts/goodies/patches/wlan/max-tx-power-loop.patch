@@ -1,0 +1,27 @@
+Subject: [PATCH] qcacld-3.0: check the right entry in csr_get_cfg_max_tx_power()
+
+The loop read the power of entry i, advanced, and then range-checked
+entry i + 1: it returned the previous entry power and, on the last
+iteration, read one entry past the buffer. Check the entry the power
+comes from.
+
+---
+--- a/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c
++++ b/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c
+@@ -14254,13 +14264,14 @@ int8_t csr_get_cfg_max_tx_power(struct mac_context *mac, uint32_t ch_freq)
+ 	while (rem_length >= (sizeof(tSirMacChanInfo))) {
+ 		maxChannels = pCountryInfo[count].numChannels;
+ 		maxTxPwr = pCountryInfo[count].maxTxPower;
+-		count++;
+-		rem_length -= (sizeof(tSirMacChanInfo));
+ 
++		/* match the entry the power was read from, never read past it */
+ 		if (ch_freq >= pCountryInfo[count].first_freq &&
+ 		    ch_freq < (pCountryInfo[count].first_freq + maxChannels)) {
+ 			break;
+ 		}
++		count++;
++		rem_length -= (sizeof(tSirMacChanInfo));
+ 	}
+ 
+ error:

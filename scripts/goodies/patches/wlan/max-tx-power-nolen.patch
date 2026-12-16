@@ -1,0 +1,21 @@
+Subject: [PATCH] qcacld-3.0: no 0-byte malloc in csr_get_cfg_max_tx_power()
+
+With no per-channel power list configured (the usual case) the function
+asked qdf_mem_malloc() for 0 bytes, which logs "Cannot malloc 0 bytes" as
+an error on every connect and roam; return the no-cap value instead
+(PixelOS and crDroid already carry this check).
+
+---
+--- a/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c
++++ b/drivers/staging/qcacld-3.0/core/sme/src/csr/csr_api_roam.c
+@@ -14231,6 +14237,10 @@ int8_t csr_get_cfg_max_tx_power(struct mac_context *mac, uint32_t ch_freq)
+ 		return maxTxPwr;
+ 	}
+ 
++	/* no per-channel limits configured: no cap (callers treat 0 so) */
++	if (!cfg_length)
++		return maxTxPwr;
++
+ 	pCountryInfo = qdf_mem_malloc(cfg_length);
+ 	if (!pCountryInfo)
+ 		goto error;
