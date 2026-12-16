@@ -617,6 +617,10 @@ apply_patches "scripts/goodies/patches/thermal/relaxed-poll.patch"
 # 'connection in progress' gate never looked at the hotspot interface.
 echo "-- Applying qcacld adapter iterate fix..."
 apply_patches "scripts/goodies/patches/wlan/adapter-iterate-all.patch"
+# qdf_mem_free(): only frees above the pre-alloc threshold can be pre-alloc
+# chunks, so skip the locked table walk for the rest (CLO 0fedc360, all ROMs)
+echo "-- Applying qdf small-free pre-alloc skip..."
+apply_patches "scripts/goodies/patches/wlan/qdf-free-prealloc-skip.patch"
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
