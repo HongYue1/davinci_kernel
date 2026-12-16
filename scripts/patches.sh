@@ -446,6 +446,10 @@ apply_patches "scripts/goodies/patches/rpmh/batch-complete-check.patch"
 # of NULL (use after free on the next vote). Same code on all 4 ROMs.
 echo "-- Applying msm_bus registration fix..."
 apply_patches "scripts/goodies/patches/msm_bus/register-adhoc-uaf.patch"
+# icnss: PM count and wakeup source changed without a lock, so a relax could
+# drop the wakeup source while an event was in flight (all ROMs)
+echo "-- Applying icnss PM lock fix..."
+apply_patches "scripts/goodies/patches/wlan/icnss-pm-lock.patch"
 # qca-wifi-host-cmn: with pktlog compiled out (REMOVE_PKT_LOG), post no rx
 # buffers on the Adrastea pktlog copy engine (CE11): 511 skbs (~1.3 MB) and
 # their SMMU mappings were held for a pipe that never receives anything.
