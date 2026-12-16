@@ -15,6 +15,8 @@ git -C Baseband-guard checkout -q "$BBG_REF" || die "Baseband-guard has no BBG_R
 command -v gawk > /dev/null || die "gawk is required by the Baseband-guard setup script"
 run_remote bbg-setup "$BBG_SETUP_URI" "$BBG_REF"
 echo "CONFIG_BBG=y" >> "$MAIN_DEFCONFIG"
+# allow-list cache insert under a lock (concurrent LSM hooks), ratelimited deny details
+apply_patches "scripts/goodies/patches/security/bbg-allowlist-lock.patch"
 
 # Check and configure LSM Hooks
 if grep -q "#define DEFINE_LSM(lsm)" "include/linux/lsm_hooks.h" 2>/dev/null; then
