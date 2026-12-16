@@ -266,6 +266,15 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/ufs/clk-gating-highpri.patch" ;;
 esac
 
+# qcacld DP trace: built in and on by default, it takes one global spinlock per
+# Wi-Fi tx/rx packet and parses each tx completion for DNS, for a ring that is
+# only readable through debugfs (off). PixelOS already builds it out.
+QCACLD_DEFCONFIG=drivers/staging/qcacld-3.0/configs/default_defconfig
+if grep -q '^CONFIG_DP_TRACE := y$' "$QCACLD_DEFCONFIG"; then
+    echo "-- Disabling qcacld DP trace..."
+    sed -i 's/^CONFIG_DP_TRACE := y$/CONFIG_DP_TRACE := n/' "$QCACLD_DEFCONFIG"
+fi
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
