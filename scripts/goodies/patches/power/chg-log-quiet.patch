@@ -1,0 +1,156 @@
+Subject: [PATCH] power: qcom: quiet the Xiaomi charger and fuel gauge logging
+
+The QG and SMB5 debug masks shipped enabled and several per-poll prints
+used pr_err/pr_info (battery current on every read, the 10 s SoC monitor,
+FV calibration, the SMB1390 ILIM callback without a client, an unsupported
+pc_port property userspace polls, step-chg/JEITA runs). While charging
+they were ~1000 of 2237 kernel lines per 10 minutes, so the 128 KB log
+ring only held ~10 minutes. Use the CAF default masks (0, still writable
+through the debug_mask module parameters) and pr_debug for those prints.
+
+---
+diff --git a/drivers/power/supply/qcom/qg-util.c b/drivers/power/supply/qcom/qg-util.c
+index 63b55017a..4ef655d2a 100644
+--- a/drivers/power/supply/qcom/qg-util.c
++++ b/drivers/power/supply/qcom/qg-util.c
+@@ -484,7 +484,7 @@ int qg_get_battery_current(struct qpnp_qg *chip, int *ibat_ua)
+ 	*ibat_ua = qg_iraw_to_ua(chip, last_ibat);
+ 	chip->last_ibat = *ibat_ua;
+ 	if (*ibat_ua < 0) {
+-		pr_err("ibat_ua =%d", *ibat_ua);
++		pr_debug("ibat_ua =%d\n", *ibat_ua);
+ 		chip->sdam_data[SDAM_IBAT_UA] = 0;
+ 	} else
+ 		chip->sdam_data[SDAM_IBAT_UA] =  (chip->sdam_data[SDAM_IBAT_UA] != 0) ? (chip->sdam_data[SDAM_IBAT_UA] * 9 + *ibat_ua) / 10 :  *ibat_ua;
+diff --git a/drivers/power/supply/qcom/qpnp-qg.c b/drivers/power/supply/qcom/qpnp-qg.c
+index 6faa45079..ffe1d1874 100644
+--- a/drivers/power/supply/qcom/qpnp-qg.c
++++ b/drivers/power/supply/qcom/qpnp-qg.c
+@@ -47,7 +47,7 @@ static int default_rate_seq[2] = {0, 30};
+ static bool is_batt_vendor_swd;
+ static bool is_batt_vendor_nvt;
+ 
+-static int qg_debug_mask = QG_DEBUG_PON | QG_DEBUG_PROFILE | QG_DEBUG_SOC | QG_DEBUG_STATUS;
++static int qg_debug_mask;
+ module_param_named(
+ 	debug_mask, qg_debug_mask, int, 0600
+ );
+@@ -5081,7 +5081,7 @@ static void calculate_average_current(struct qpnp_qg *chip)
+ 	}
+ 
+ unchanged:
+-	pr_info("current_now_ma = %d, averaged_iavg_ma = %d\n",
++	pr_debug("current_now_ma = %d, averaged_iavg_ma = %d\n",
+ 			chip->param.batt_ma, chip->param.batt_ma_avg);
+ }
+ 
+@@ -5127,7 +5127,7 @@ static void qg_battery_soc_smooth_tracking(struct qpnp_qg *chip)
+ 
+ 	soc_changed = min(1, delta_time);
+ 
+-	pr_info("soc:%d, last_soc:%d, raw_soc:%d, soc_changed:%d, update_now:%d, charge_status:%d, batt_ma:%d\n",
++	pr_debug("soc:%d, last_soc:%d, raw_soc:%d, soc_changed:%d, update_now:%d, charge_status:%d, batt_ma:%d\n",
+ 			chip->param.batt_soc, last_batt_soc, chip->param.batt_raw_soc, soc_changed, chip->param.update_now,
+ 			chip->charge_status, chip->param.batt_ma);
+ 
+@@ -5190,7 +5190,7 @@ static void soc_monitor_work(struct work_struct *work)
+ 	if (chip->soc_reporting_ready)
+ 		qg_battery_soc_smooth_tracking(chip);
+ 
+-	pr_err("soc:%d, raw_soc:%d, c:%d, s:%d\n",
++	pr_debug("soc:%d, raw_soc:%d, c:%d, s:%d\n",
+ 			chip->param.batt_soc, chip->param.batt_raw_soc,
+ 			chip->param.batt_ma, chip->charge_status);
+ 
+diff --git a/drivers/power/supply/qcom/qpnp-smb5.c b/drivers/power/supply/qcom/qpnp-smb5.c
+index f92f83147..7e3ab2471 100644
+--- a/drivers/power/supply/qcom/qpnp-smb5.c
++++ b/drivers/power/supply/qcom/qpnp-smb5.c
+@@ -240,7 +240,7 @@ struct smb5 {
+ 
+ static struct smb_charger *__smbchg;
+ 
+-static int __debug_mask = PR_MISC | PR_PARALLEL | PR_OTG | PR_WLS | PR_OEM;
++static int __debug_mask;
+ module_param_named(
+ 	debug_mask, __debug_mask, int, 0600
+ );
+@@ -1637,7 +1637,7 @@ static int smb5_usb_port_get_prop(struct power_supply *psy,
+ 		rc = smblib_get_prop_input_current_settled(chg, val);
+ 		break;
+ 	default:
+-		pr_err_ratelimited("Get prop %d is not supported in pc_port\n",
++		pr_debug("Get prop %d is not supported in pc_port\n",
+ 				psp);
+ 		return -EINVAL;
+ 	}
+diff --git a/drivers/power/supply/qcom/smb1390-charger-psy.c b/drivers/power/supply/qcom/smb1390-charger-psy.c
+index 5d37f5416..2ef2f5975 100644
+--- a/drivers/power/supply/qcom/smb1390-charger-psy.c
++++ b/drivers/power/supply/qcom/smb1390-charger-psy.c
+@@ -949,7 +949,7 @@ static int smb1390_ilim_vote_cb(struct votable *votable, void *data,
+ 
+ 	/* ILIM should always have at least one active vote */
+ 	if (!client) {
+-		pr_err("Client missing\n");
++		pr_debug("Client missing\n");
+ 		return -EINVAL;
+ 	}
+ 
+diff --git a/drivers/power/supply/qcom/smb5-lib.c b/drivers/power/supply/qcom/smb5-lib.c
+index 3aadb9f21..b78e186f9 100644
+--- a/drivers/power/supply/qcom/smb5-lib.c
++++ b/drivers/power/supply/qcom/smb5-lib.c
+@@ -748,7 +748,7 @@ int smblib_set_charge_param(struct smb_charger *chg,
+ 		power_supply_get_property(chg->cp_psy, POWER_SUPPLY_PROP_CP_VBAT_CALIBRATE, &val);
+ 		if (val.intval >= -20000 && val.intval <= 20000) {
+ 			val_u += val.intval;
+-			pr_info("fv calibrate = %d, fv = %d\n", val.intval, val_u);
++			pr_debug("fv calibrate = %d, fv = %d\n", val.intval, val_u);
+ 		}
+ 	}
+ 
+diff --git a/drivers/power/supply/qcom/step-chg-jeita.c b/drivers/power/supply/qcom/step-chg-jeita.c
+index ff45e3bda..336b50615 100644
+--- a/drivers/power/supply/qcom/step-chg-jeita.c
++++ b/drivers/power/supply/qcom/step-chg-jeita.c
+@@ -875,10 +875,10 @@ static int handle_jeita(struct step_chg_info *chip)
+ 			return rc;
+ 		}
+ 		batt_soc = pval.intval;
+-		pr_info("%s:batt_soc=%d\n", __func__, batt_soc);
++		pr_debug("%s:batt_soc=%d\n", __func__, batt_soc);
+ 		rc = power_supply_get_property(chip->bms_psy,
+ 				POWER_SUPPLY_PROP_FASTCHARGE_MODE, &pval);
+-		pr_err("%s:fastcharge_mode=%d\n", __func__, pval.intval);
++		pr_debug("%s:fastcharge_mode=%d\n", __func__, pval.intval);
+ 		if (rc < 0) {
+ 			pr_err("Couldn't read fastcharge mode fail rc=%d\n", rc);
+ 			return rc;
+@@ -901,7 +901,7 @@ static int handle_jeita(struct step_chg_info *chip)
+ 						rc = power_supply_set_property(chip->batt_psy,
+ 								POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT, &pval);
+ 				}
+-				pr_info("batt_temp = %d, ffc_chg_term_current=%d\n", batt_temp, chg_term_current);
++				pr_debug("batt_temp = %d, ffc_chg_term_current=%d\n", batt_temp, chg_term_current);
+ 			}
+ 		}
+ 		pval.intval = batt_temp;
+@@ -917,7 +917,7 @@ static int handle_jeita(struct step_chg_info *chip)
+ 	if (!chip->usb_icl_votable)
+ 		goto set_jeita_fv;
+ 
+-	pr_err("%s = %d FCC = %duA FV = %duV\n",
++	pr_debug("%s = %d FCC = %duA FV = %duV\n",
+ 		chip->jeita_fcc_config->param.prop_name, pval.intval, fcc_ua, fv_uv);
+ 
+ 	/* set and clear fast charge mode when soft jeita trigger and clear */
+@@ -1014,7 +1014,7 @@ static int handle_jeita(struct step_chg_info *chip)
+ 					vote(chip->usb_icl_votable, JEITA_VOTER, false, 0);
+ 				}
+ 			} else {
+-				pr_info("curr_vbat_uv = %duV,FCC =%duA,FV = %duV\n",curr_vbat_uv, fcc_ua, fv_uv);
++				pr_debug("curr_vbat_uv = %duV,FCC =%duA,FV = %duV\n",curr_vbat_uv, fcc_ua, fv_uv);
+ 				if (curr_vbat_uv > fv_uv + JEITA_SIX_PIN_BATT_HYST_UV) {
+ 					if (pval.intval == POWER_SUPPLY_CHARGE_TYPE_TAPER && fv_uv == WARM_VFLOAT_UV)
+ 						vote(chip->usb_icl_votable, JEITA_VOTER, true, 0);

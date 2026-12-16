@@ -452,6 +452,11 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/wlan/sap-assoc-cnf-ies.patch" ;;
 esac
 
+# Xiaomi QG/SMB5/step-chg: CAF default debug masks and pr_debug for per-poll prints
+# (they filled the 128 KB log ring in ~10 min while charging); all 4 ROMs
+echo "-- Applying charger/fuel gauge log trim..."
+apply_patches "scripts/goodies/patches/power/chg-log-quiet.patch"
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
