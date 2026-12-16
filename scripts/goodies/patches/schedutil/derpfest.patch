@@ -1,14 +1,30 @@
 diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
-index acfab8c..a585b8d 100644
+index acfab8cf4fd400235cdc589226284ca234e4ac46..b6e5c5a43074175e682d9d17d76bfd0701c00af3 100644
 --- a/kernel/sched/cpufreq_schedutil.c
 +++ b/kernel/sched/cpufreq_schedutil.c
-@@ -1058,7 +1058,8 @@ static int sugov_start(struct cpufreq_policy *policy)
+@@ -359,7 +359,7 @@ static void sugov_iowait_boost(struct sugov_cpu *sg_cpu, unsigned long *util,
+ 	}
+ 
+ 	boost_util = sg_cpu->iowait_boost;
+-	boost_max = sg_cpu->iowait_boost_max;
++	boost_max = sg_cpu->sg_policy->policy->cpuinfo.max_freq;
+ 
+ 	if (*util * boost_max < *max * boost_util) {
+ 		*util = boost_util;
+@@ -1058,7 +1058,15 @@ static int sugov_start(struct cpufreq_policy *policy)
  		sg_cpu->cpu = cpu;
  		sg_cpu->sg_policy = sg_policy;
  		sg_cpu->flags = SCHED_CPUFREQ_DL;
 -		sg_cpu->iowait_boost_max = policy->cpuinfo.max_freq;
++		/*
++		 * Nebula: cap the iowait boost request at about 1.5 GHz. The
++		 * boost is compared against cpuinfo.max_freq in
++		 * sugov_iowait_boost() and get_next_freq() adds 25%, so clamp
++		 * it to 4/5 of the target frequency.
++		 */
 +		sg_cpu->iowait_boost_max =
-+			min_t(unsigned int, policy->cpuinfo.max_freq, 1497600U);
++			min_t(unsigned int, policy->cpuinfo.max_freq,
++			      1497600U * 4 / 5);
  	}
  
  	for_each_cpu(cpu, policy->cpus) {
