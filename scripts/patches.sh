@@ -438,6 +438,23 @@ echo "-- Enabling RPM sleep stats without debugfs..."
 sed -i '/^config QTI_RPM_STATS_LOG$/,/^config /{/depends on DEBUG_FS/d}' drivers/soc/qcom/Kconfig
 echo "CONFIG_QTI_RPM_STATS_LOG=y" >> $MAIN_DEFCONFIG
 
+# techpack/audio: sm6150auto.conf builds the external Tavil WCD934x codec (with
+# its MBHC, DSD, DSP manager, SPI and glink-spi parts) and the WSA881x smart amp;
+# davinci's DT has none of them (bolero + wcd937x + TFA9874) and the machine
+# driver has stubs. PixelOS keeps WSA881x: its wsa881x.h stubs do not compile.
+AUDIO_CFG=techpack/audio/config
+AUDIO_TRIM="SND_SOC_WCD934X SND_SOC_WCD934X_MBHC SND_SOC_WCD934X_DSD SND_SOC_WCD_DSP_MGR SND_SOC_WCD_SPI MSM_GLINK_SPI_XPRT WCD_DSP_GLINK"
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    AUDIO_TRIM="$AUDIO_TRIM SND_SOC_WSA881X"
+fi
+if [ -f "$AUDIO_CFG/sm6150auto.conf" ]; then
+    echo "-- Building techpack/audio without the external codec drivers..."
+    for o in $AUDIO_TRIM; do
+        sed -i "/^CONFIG_${o}=y$/d" "$AUDIO_CFG/sm6150auto.conf"
+        sed -i "/^#define CONFIG_${o} 1$/d" "$AUDIO_CFG/sm6150autoconf.h"
+    done
+fi
+
 # rpmh_write_batch(): check each active set's complete bit at that set's own
 # offset (the loop added the next set's size). Same rpmh.c on all 4 ROMs.
 echo "-- Applying rpmh batch check fix..."
