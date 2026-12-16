@@ -1,0 +1,25 @@
+Subject: [PATCH] scsi: ufs-qcom: keep the PM QoS request count from going negative
+
+Requests issued while pm_qos_enable is 0 are not counted, but their
+completions are once it is set to 1, so enabling the vote during I/O drove
+the per-cluster count below zero. From then on the count never returned
+to zero after a request and the CPU latency vote was never released.
+Ignore completions that find the count at zero.
+
+---
+--- a/drivers/scsi/ufs/ufs-qcom.c
++++ b/drivers/scsi/ufs/ufs-qcom.c
+@@ -1601,6 +1601,13 @@
+ 
+ 	group = &host->pm_qos.groups[ufs_qcom_cpu_to_group(host, req_cpu)];
+ 
++	/*
++	 * A request issued while the vote was disabled was never counted:
++	 * do not let its completion take the count below zero.
++	 */
++	if (!group->active_reqs)
++		return;
++
+ 	if (--group->active_reqs)
+ 		return;
+ 	group->state = PM_QOS_REQ_UNVOTE;
