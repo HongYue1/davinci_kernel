@@ -13,6 +13,8 @@ The CAKE backport predates these linux-6.1.y fixes; take sch_cake.c from
   9d21a6fd3b9d net/sched: sch_cake: annotate data-races in cake_dump_stats() (V)
 6.1.y-only helpers map back to 4.14: iph_totlen() -> ntohs(tot_len),
 tcf_classify_qdisc() -> tcf_classify(), get_random_u16() -> get_random_u32() >> 16.
+The tins array (8 x ~102 KB) is allocated with kvzalloc()/kvfree() like
+upstream's kvcalloc(), not as one ~820 KB physically contiguous kcalloc().
 
 ---
 diff --git a/net/sched/sch_cake.c b/net/sched/sch_cake.c
@@ -419,6 +421,24 @@ diff --git a/net/sched/sch_cake.c b/net/sched/sch_cake.c
  	b->cparams.mtu_time = byte_target_ns;
  	b->cparams.p_inc = 1 << 24; /* 1/256 */
  	b->cparams.p_dec = 1 << 20; /* 1/4096 */
+@@ -2702,7 +2728,7 @@
+ 
+ 	qdisc_watchdog_cancel(&q->watchdog);
+ 	tcf_block_put(q->block);
+-	kfree(q->tins);
++	kvfree(q->tins);
+ }
+ 
+ static int cake_init(struct Qdisc *sch, struct nlattr *opt)
+@@ -2741,7 +2767,7 @@
+ 	for (i = 1; i <= CAKE_QUEUES; i++)
+ 		quantum_div[i] = 65535 / i;
+ 
+-	q->tins = kcalloc(CAKE_MAX_TINS, sizeof(struct cake_tin_data),
++	q->tins = kvzalloc(CAKE_MAX_TINS * sizeof(struct cake_tin_data),
+ 			   GFP_KERNEL);
+ 	if (!q->tins)
+ 		return -ENOMEM;
 @@ -2908,9 +2934,9 @@
  		PUT_TSTAT_U32(BACKLOG_BYTES, b->tin_backlog);
  
