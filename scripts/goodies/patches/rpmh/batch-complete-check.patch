@@ -1,0 +1,23 @@
+Subject: [PATCH] soc: qcom: rpmh: check each set's complete bit at its own offset
+
+rpmh_write_batch() makes sure every ACTIVE/AWAKE set in a batch has at
+least one command with the complete bit, but its loop advanced the offset
+with 'i++, k += n[i]': k was summed with the size of the next set, not the
+one just checked. Every set after the first was checked at the wrong
+offset (and the last one could be read past the end of the command
+list), so a valid batch of sets of different sizes could be rejected
+with -EINVAL and an invalid one accepted. Add the set size before moving
+to the next set.
+
+---
+--- a/drivers/soc/qcom/rpmh.c
++++ b/drivers/soc/qcom/rpmh.c
+@@ -646,7 +646,7 @@
+ 		 * Ensure the 'complete' bit is set for atleast one command in
+ 		 * each set for active/awake requests.
+ 		 */
+-		for (i = 0, k = 0; i < count; i++, k += n[i]) {
++		for (i = 0, k = 0; i < count; k += n[i], i++) {
+ 			complete_set = false;
+ 			for (j = 0; j < n[i]; j++) {
+ 				if (cmd[k + j].complete) {
