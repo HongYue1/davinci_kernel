@@ -133,6 +133,11 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/vdso/crdroid.patch" ;;
 esac
 
+# CAF CMA pcp list: every anonymous fault tried to refill the (empty) CMA list
+# under zone->lock first, in zones without free CMA too; skip that (all 4 ROMs)
+echo "-- Applying CMA pcp refill skip..."
+apply_patches "scripts/goodies/patches/mm/cma-pcp-empty.patch"
+
 echo "-- Applying kgsl patch: high-prio workqueue, ioctl fd-owner check (hardening)..."
 apply_patches "scripts/goodies/patches/kgsl/$ROM_IMPORT.patch"
 
