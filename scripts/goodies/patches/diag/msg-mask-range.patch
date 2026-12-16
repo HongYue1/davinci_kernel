@@ -1,0 +1,21 @@
+Subject: [PATCH] diag: set all msg masks over the tools range
+
+The set-all msg mask command cleared mask->range entries, but mask->ptr
+is sized for mask->range_tools, which a tools request can shrink below
+range (krealloc to MAX_SSID_PER_RANGE + 1): the memset wrote past the
+buffer. Use range_tools, as every other mask writer does.
+
+From Google's android-msm-sunfish-4.14 kernel (f8d8f3b4c7b5).
+
+---
+--- a/drivers/char/diag/diag_masks.c
++++ b/drivers/char/diag/diag_masks.c
+@@ -995,7 +995,7 @@
+ 		if (mask && mask->ptr) {
+ 			mutex_lock(&mask->lock);
+ 			memset(mask->ptr, req->rt_mask,
+-			       mask->range * sizeof(uint32_t));
++			       mask->range_tools * sizeof(uint32_t));
+ 			mutex_unlock(&mask->lock);
+ 		}
+ 	}

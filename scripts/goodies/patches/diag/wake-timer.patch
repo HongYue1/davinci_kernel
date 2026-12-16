@@ -1,0 +1,51 @@
+Subject: [PATCH] diag: drop the diag wakeup source after 5 s at the latest
+
+diag_ws_on_notify() calls pm_stay_awake() on every peripheral notify
+without counting it (spurious interrupts are expected), and only
+diag_ws_release() with both ref counts at 0 relaxes it. A notify that is
+not followed by a read and release keeps the diag wakeup source active
+and blocks suspend. Relax it from a timer 5 s after the last notify.
+
+From Google's android-msm-sunfish-4.14 kernel (b2fae956fd15).
+
+---
+--- a/drivers/char/diag/diagchar_core.c
++++ b/drivers/char/diag/diagchar_core.c
+@@ -149,6 +149,8 @@
+ static struct timer_list drain_timer;
+ static int timer_in_progress;
+ 
++static struct timer_list wake_timer;
++
+ /*
+  * Diag Mask clear variable
+  * Used for clearing masks upon
+@@ -212,6 +214,11 @@
+ 	queue_work(driver->diag_wq, &(driver->diag_drain_work));
+ }
+ 
++static void wake_timer_func(unsigned long data)
++{
++	pm_relax(driver->diag_dev);
++}
++
+ static void diag_drain_apps_data(struct diag_apps_data_t *data)
+ {
+ 	int err = 0;
+@@ -4139,6 +4146,8 @@
+ 	 * interrupts.
+ 	 */
+ 	pm_stay_awake(driver->diag_dev);
++
++	mod_timer(&wake_timer, jiffies + msecs_to_jiffies(5000));
+ }
+ 
+ void diag_ws_on_read(int type, int pkt_len)
+@@ -4447,6 +4456,7 @@
+ 	driver->hdlc_disabled = 0;
+ 	driver->dci_state = DIAG_DCI_NO_ERROR;
+ 	setup_timer(&drain_timer, drain_timer_func, 1234);
++	setup_timer(&wake_timer, wake_timer_func, 0);
+ 	driver->supports_sockets = 1;
+ 	driver->time_sync_enabled = 0;
+ 	driver->uses_time_api = 0;
