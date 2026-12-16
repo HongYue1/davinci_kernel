@@ -289,6 +289,18 @@ echo "CONFIG_TCP_CONG_WESTWOOD=n" >> $MAIN_DEFCONFIG
 # Checkpoint/restore
 echo "CONFIG_CHECKPOINT_RESTORE=y" >> $MAIN_DEFCONFIG
 
+# 64-byte cache lines: Kryo 4xx L1/L2/L3 lines and the cache writeback granule are
+# 64 bytes, but LOS/DerpFest/PixelOS keep L1_CACHE_SHIFT 7, so ARCH_DMA_MINALIGN and
+# KMALLOC_MIN_SIZE are 128 (no kmalloc-8..96 caches: every small kmalloc takes 128 B)
+# and cacheline-aligned data is padded to 128. crDroid's tree already uses 6.
+CACHE_H=arch/arm64/include/asm/cache.h
+if grep -qE '^#define L1_CACHE_SHIFT[[:space:]]+7$' "$CACHE_H"; then
+    echo "-- Setting L1_CACHE_SHIFT to 6 (64-byte lines)..."
+    sed -i -E 's/^(#define L1_CACHE_SHIFT[[:space:]]+)7$/\1(6)/' "$CACHE_H"
+fi
+grep -qE '^#define L1_CACHE_SHIFT[[:space:]]+\(?6\)?$' "$CACHE_H" \
+    || die "$CACHE_H: L1_CACHE_SHIFT is not 6"
+
 # ARMv8.1 LSE atomics (A76 + A55 both have them; LL/SC fallback patched out at boot)
 echo "CONFIG_ARM64_LSE_ATOMICS=y" >> $MAIN_DEFCONFIG
 
