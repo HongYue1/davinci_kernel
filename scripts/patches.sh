@@ -122,6 +122,8 @@ apply_patches "scripts/goodies/patches/psi/trigger-pollfree.patch"
 if [ "$ROM_IMPORT" != "pixelos" ]; then
     echo "-- Applying wakeup/idle path overhead patch..."
     apply_patches "scripts/goodies/patches/sched-overhead/$ROM_IMPORT.patch"
+    # vmstat fold only when the tick stops, not on every idle entry (upstream 62cb1188ed86)
+    apply_patches "scripts/goodies/patches/sched-overhead/quiet-vmstat-nohz.patch"
 fi
 
 # memlat: one parallel IPI per busy CPU instead of one synchronous IPI per

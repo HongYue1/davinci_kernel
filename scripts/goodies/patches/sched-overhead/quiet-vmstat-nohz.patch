@@ -1,0 +1,29 @@
+sched/idle: Move quiet_vmstate() into the NOHZ code
+
+Backport of upstream 62cb1188ed86 (Peter Zijlstra, v4.15): do_idle() called quiet_vmstat() on every idle entry, which folds this CPU's vmstat deltas into the global counters (refresh_cpu_vm_stats()) whenever any are pending, even for short idles that keep the tick. Do it only when the tick is actually stopped, as upstream and PixelOS do.
+
+---
+diff --git a/kernel/sched/idle.c b/kernel/sched/idle.c
+index 9e8c1f8..e3abeb4 100644
+--- a/kernel/sched/idle.c
++++ b/kernel/sched/idle.c
+@@ -239,7 +239,6 @@ static void do_idle(void)
+ 	 */
+ 
+ 	__current_set_polling();
+-	quiet_vmstat();
+ 	tick_nohz_idle_enter();
+ 
+ 	while (!need_resched()) {
+diff --git a/kernel/time/tick-sched.c b/kernel/time/tick-sched.c
+index d6b83ad..3fa0815 100644
+--- a/kernel/time/tick-sched.c
++++ b/kernel/time/tick-sched.c
+@@ -823,6 +823,7 @@ static void tick_nohz_stop_tick(struct tick_sched *ts, int cpu)
+ 	if (!ts->tick_stopped) {
+ 		calc_load_nohz_start();
+ 		cpu_load_update_nohz_start();
++		quiet_vmstat();
+ 
+ 		ts->last_tick = hrtimer_get_expires(&ts->sched_timer);
+ 		ts->tick_stopped = 1;
