@@ -190,6 +190,13 @@ if [ "$ROM_IMPORT" != "pixelos" ]; then
     apply_patches "scripts/goodies/patches/f2fs/discard-wakeups.patch"
 fi
 
+# Camera ioctls: copy_from_user() failures were tested with "< 0" (never true),
+# and the CSIPHY/ICP acquire paths returned 0 after failing (ICP even after
+# releasing the context). Same code on all ROMs; after the PixelOS security
+# backports, which touch cam_sensor_core.c.
+echo "-- Applying camera ioctl error-path fixes..."
+apply_patches "scripts/goodies/patches/camera/ioctl-errors.patch"
+
 # Casefolded dcache lookups: exact byte match before the UTF-8 casefold compare
 echo "-- Applying casefold exact-match fast path..."
 if [ "$ROM_IMPORT" = "pixelos" ]; then

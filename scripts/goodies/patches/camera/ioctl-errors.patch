@@ -1,0 +1,171 @@
+From: HongYue1 <87040288+HongYue1@users.noreply.github.com>
+Subject: [PATCH] msm: camera: return errors from failed user copies and ICP acquire
+
+copy_from_user() returns the number of bytes it could not copy, never a
+negative value, so the eleven "rc = copy_from_user(...); if (rc < 0)"
+checks in the sensor, actuator and CSIPHY ioctls never fire: a faulting
+user pointer leaves the destination partly uninitialized and the ioctl
+goes on to use it (and, for CAM_UPDATE_REG, writes it to the sensor).
+Test for non-zero and return -EFAULT.
+
+Three more error paths return 0 although they failed: the CSIPHY acquire
+when the second user copy faults, and the ICP acquire when the frame
+bitmap allocation or the copy back of acquire_info fails. The ICP case
+tears the context down (destroy handle, put ctx) and still reports
+success, so the caller keeps using a released context. Return -ENOMEM /
+-EFAULT there.
+
+---
+diff --git a/drivers/media/platform/msm/camera/cam_icp/icp_hw/icp_hw_mgr/cam_icp_hw_mgr.c b/drivers/media/platform/msm/camera/cam_icp/icp_hw/icp_hw_mgr/cam_icp_hw_mgr.c
+--- a/drivers/media/platform/msm/camera/cam_icp/icp_hw/icp_hw_mgr/cam_icp_hw_mgr.c
++++ b/drivers/media/platform/msm/camera/cam_icp/icp_hw/icp_hw_mgr/cam_icp_hw_mgr.c
+@@ -5094,16 +5094,20 @@ static int cam_icp_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
+ 	bitmap_size = BITS_TO_LONGS(CAM_FRAME_CMD_MAX) * sizeof(long);
+ 	ctx_data->hfi_frame_process.bitmap =
+ 			kzalloc(bitmap_size, GFP_KERNEL);
+-	if (!ctx_data->hfi_frame_process.bitmap)
++	if (!ctx_data->hfi_frame_process.bitmap) {
++		rc = -ENOMEM;
+ 		goto ioconfig_failed;
++	}
+ 
+ 	ctx_data->hfi_frame_process.bits = bitmap_size * BITS_PER_BYTE;
+ 	hw_mgr->ctx_data[ctx_id].ctxt_event_cb = args->event_cb;
+ 	icp_dev_acquire_info->scratch_mem_size = ctx_data->scratch_mem_size;
+ 
+ 	if (copy_to_user((void __user *)args->acquire_info,
+-		icp_dev_acquire_info, sizeof(struct cam_icp_acquire_dev_info)))
++		icp_dev_acquire_info, sizeof(struct cam_icp_acquire_dev_info))) {
++		rc = -EFAULT;
+ 		goto copy_to_user_failed;
++	}
+ 
+ 	cam_icp_ctx_clk_info_init(ctx_data);
+ 	ctx_data->state = CAM_ICP_CTX_STATE_ACQUIRED;
+diff --git a/drivers/media/platform/msm/camera/cam_sensor_module/cam_actuator/cam_actuator_core.c b/drivers/media/platform/msm/camera/cam_sensor_module/cam_actuator/cam_actuator_core.c
+--- a/drivers/media/platform/msm/camera/cam_sensor_module/cam_actuator/cam_actuator_core.c
++++ b/drivers/media/platform/msm/camera/cam_sensor_module/cam_actuator/cam_actuator_core.c
+@@ -777,7 +777,8 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
+ 		rc = copy_from_user(&actuator_acq_dev,
+ 			u64_to_user_ptr(cmd->handle),
+ 			sizeof(actuator_acq_dev));
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_ACTUATOR, "Failed Copying from user\n");
+ 			goto release_mutex;
+ 		}
+@@ -949,7 +950,8 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
+ 		int i;
+ 
+ 		rc = copy_from_user(&user_reg_setting, (void __user *)cmd->handle, sizeof(user_reg_setting));
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_ACTUATOR, "Copy data from user space failed");
+ 			goto release_mutex;
+ 		}
+@@ -965,7 +967,8 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
+ 
+ 		rc = copy_from_user(i2c_reg_setting, (void __user *)user_reg_setting.reg_setting,
+ 			sizeof(struct cam_sensor_i2c_reg_array) * user_reg_setting.size);
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_ACTUATOR, "Copy i2c setting from user space failed");
+ 			kfree(i2c_reg_setting);
+ 			goto release_mutex;
+diff --git a/drivers/media/platform/msm/camera/cam_sensor_module/cam_csiphy/cam_csiphy_core.c b/drivers/media/platform/msm/camera/cam_sensor_module/cam_csiphy/cam_csiphy_core.c
+--- a/drivers/media/platform/msm/camera/cam_sensor_module/cam_csiphy/cam_csiphy_core.c
++++ b/drivers/media/platform/msm/camera/cam_sensor_module/cam_csiphy/cam_csiphy_core.c
+@@ -724,7 +724,8 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
+ 		rc = copy_from_user(&csiphy_acq_dev,
+ 			u64_to_user_ptr(cmd->handle),
+ 			sizeof(csiphy_acq_dev));
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_CSIPHY, "Failed copying from User");
+ 			goto release_mutex;
+ 		}
+@@ -737,6 +738,7 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
+ 			sizeof(csiphy_acq_params))) {
+ 			CAM_ERR(CAM_CSIPHY,
+ 				"Failed copying from User");
++			rc = -EFAULT;
+ 			goto release_mutex;
+ 		}
+ 
+@@ -831,7 +833,8 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
+ 
+ 		rc = copy_from_user(&config, (void __user *)cmd->handle,
+ 					sizeof(config));
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_CSIPHY, "Failed copying from User");
+ 			goto release_mutex;
+ 		}
+@@ -984,7 +987,8 @@ int32_t cam_csiphy_core_cfg(void *phy_dev,
+ 
+ 		rc = copy_from_user(&config, (void __user *)cmd->handle,
+ 			sizeof(config));
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_CSIPHY, "Failed copying from User");
+ 			goto release_mutex;
+ 		}
+diff --git a/drivers/media/platform/msm/camera/cam_sensor_module/cam_sensor/cam_sensor_core.c b/drivers/media/platform/msm/camera/cam_sensor_module/cam_sensor/cam_sensor_core.c
+--- a/drivers/media/platform/msm/camera/cam_sensor_module/cam_sensor/cam_sensor_core.c
++++ b/drivers/media/platform/msm/camera/cam_sensor_module/cam_sensor/cam_sensor_core.c
+@@ -927,7 +927,8 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
+ 		rc = copy_from_user(&sensor_acq_dev,
+ 			u64_to_user_ptr(cmd->handle),
+ 			sizeof(sensor_acq_dev));
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_SENSOR, "Failed Copying from user");
+ 			goto release_mutex;
+ 		}
+@@ -1179,7 +1180,8 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
+ 		int i;
+ 
+ 		rc = copy_from_user(&user_reg_setting, (void __user *)cmd->handle, sizeof(user_reg_setting));
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_SENSOR, "Copy data from user space failed\n");
+ 			goto release_mutex;
+ 		}
+@@ -1195,7 +1197,8 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
+ 
+ 		rc = copy_from_user(i2c_reg_setting, (void __user *)user_reg_setting.reg_setting,
+ 			sizeof(struct cam_sensor_i2c_reg_array) * user_reg_setting.size);
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_SENSOR, "Copy i2c setting from user space failed\n");
+ 			kfree(i2c_reg_setting);
+ 			goto release_mutex;
+@@ -1221,7 +1224,8 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
+ 		int i;
+ 
+ 		rc = copy_from_user(&user_reg_setting, (void __user *)cmd->handle, sizeof(user_reg_setting));
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_SENSOR, "Copy data from user space failed");
+ 			goto release_mutex;
+ 		}
+@@ -1237,7 +1241,8 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
+ 
+ 		rc = copy_from_user(i2c_reg_setting, (void __user *)user_reg_setting.reg_setting,
+ 			sizeof(struct cam_sensor_i2c_reg_array) * user_reg_setting.size);
+-		if (rc < 0) {
++		if (rc) {
++			rc = -EFAULT;
+ 			CAM_ERR(CAM_SENSOR, "Copy i2c setting from user space failed");
+ 			kfree(i2c_reg_setting);
+ 			goto release_mutex;
