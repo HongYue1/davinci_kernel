@@ -581,6 +581,14 @@ echo "CONFIG_PELT_UTIL_HALFLIFE_16=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_NETFILTER_XT_TARGET_HL=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_USB_CONFIGFS_F_HID=y" >> $MAIN_DEFCONFIG
 
+# Inline spin/read/write lock fast paths also with PREEMPT (PixelOS and crDroid
+# already select them): no call/return around every lock and unlock
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying spinlock inlining..."
+        apply_patches "scripts/goodies/patches/arm64/inline-spinlocks.patch" ;;
+esac
+
 # Skip dead congestion-control modules
 echo "CONFIG_TCP_CONG_BIC=n" >> $MAIN_DEFCONFIG
 echo "CONFIG_TCP_CONG_HTCP=n" >> $MAIN_DEFCONFIG
