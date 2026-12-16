@@ -1,0 +1,57 @@
+Subject: [PATCH] thermal: poll trip-only zones once a second while far below their trips
+
+A polled zone whose sensor cannot raise trip interrupts (on sdmmagpie the
+virtual gpuss-max-step zone, polled every 100 ms) woke an idle CPU ten
+times a second whenever the AP was awake. While the zone is more than
+15 C below every enabled trip, re-arm the poll at 1 s instead; within the
+margin the configured rate is used, and passive polling is unchanged.
+
+---
+diff --git a/drivers/thermal/thermal_core.c b/drivers/thermal/thermal_core.c
+index dbc763038..6b8c773aa 100644
+--- a/drivers/thermal/thermal_core.c
++++ b/drivers/thermal/thermal_core.c
+@@ -333,6 +333,34 @@ static void thermal_zone_device_set_polling(struct workqueue_struct *queue,
+ 		cancel_delayed_work(&tz->poll_queue);
+ }
+ 
++/*
++ * A zone polled only to catch a trip (e.g. a virtual sensor that cannot raise
++ * interrupts) does not need a sub-second rate while it is far below all of its
++ * trips: poll it once a second until it gets within the margin of a trip.
++ */
++#define THERMAL_RELAXED_POLL_MS		1000
++#define THERMAL_RELAXED_POLL_MARGIN	15000	/* millicelsius */
++
++static int thermal_zone_poll_delay(struct thermal_zone_device *tz)
++{
++	int i, trip_temp, delay = tz->polling_delay;
++
++	if (delay >= THERMAL_RELAXED_POLL_MS ||
++	    tz->temperature == THERMAL_TEMP_INVALID || !tz->ops->get_trip_temp)
++		return delay;
++
++	for (i = 0; i < tz->trips; i++) {
++		if (test_bit(i, &tz->trips_disabled))
++			continue;
++		if (tz->ops->get_trip_temp(tz, i, &trip_temp))
++			return delay;
++		if (tz->temperature > trip_temp - THERMAL_RELAXED_POLL_MARGIN)
++			return delay;
++	}
++
++	return THERMAL_RELAXED_POLL_MS;
++}
++
+ static void monitor_thermal_zone(struct thermal_zone_device *tz)
+ {
+ 	mutex_lock(&tz->lock);
+@@ -343,7 +371,7 @@ static void monitor_thermal_zone(struct thermal_zone_device *tz)
+ 	else if (tz->polling_delay)
+ 		thermal_zone_device_set_polling(
+ 				system_freezable_power_efficient_wq,
+-				tz, tz->polling_delay);
++				tz, thermal_zone_poll_delay(tz));
+ 	else
+ 		thermal_zone_device_set_polling(NULL, tz, 0);
+ 

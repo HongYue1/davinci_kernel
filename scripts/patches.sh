@@ -525,6 +525,11 @@ if grep -q '^CONFIG_REMOVE_PKT_LOG := n$' "$QCACLD_DEFCONFIG"; then
         'CONFIG_WLAN_SEND_DSCP_UP_MAP_TO_FW := y' 'endif' >> "$QCACLD_DEFCONFIG"
 fi
 
+# thermal: the 100 ms polled gpuss-max-step zone (virtual sensor, no trip IRQ)
+# polls once a second while it is more than 15 C below its trips (all 4 ROMs)
+echo "-- Applying relaxed thermal polling..."
+apply_patches "scripts/goodies/patches/thermal/relaxed-poll.patch"
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
