@@ -47,6 +47,11 @@ fi
 echo "-- Applying CAKE patch..."
 apply_patches "scripts/goodies/patches/cake/cake.patch"
 
+# xt_IDLETIMER (netd radio-idle rules on every rx/tx packet): push the timer out
+# at most once per jiffy instead of lock + clock read + mod_timer per packet
+echo "-- Applying xt_IDLETIMER once-per-jiffy patch..."
+apply_patches "scripts/goodies/patches/net/idletimer-once-per-jiffy.patch"
+
 # Blind cross-app uid liveness oracle (aerath-stuff/fgetpriority port)
 echo "-- Applying fgetpriority patch..."
 apply_patches "scripts/goodies/patches/fgetpriority/find_user-blind.patch"
