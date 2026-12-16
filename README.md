@@ -50,10 +50,13 @@ On Recovery:
 - Allow to continue if you see Error 21 signature invalid.
 - Reboot.
 
+The installer keeps the boot image it replaces: the newest one gzipped in `/cache/Nebula/` (readable from any recovery), and the last two in `Internal storage/Nebula/` when the recovery can write there.
+
 Restore to default kernel:
 - You'll need to remove everything inside `/data/adb`. You can do this with `su -c rm -rf /data/adb/*`.
 - Then immediately reboot to fastboot.
 - Flash the stock boot image with `fastboot flash boot path/to/img`
+- Or, from a recovery shell, write back the backup: `gunzip -c /cache/Nebula/boot-backup-<date>.img.gz > /dev/block/bootdevice/by-name/boot`
 
 > [!IMPORTANT]
 > PixelOS enforces signature verification on sideloaded zips. The kernel zip will fail to flash in the stock recovery. Use OrangeFox recovery to flash this kernel.
