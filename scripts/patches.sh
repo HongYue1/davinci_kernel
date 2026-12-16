@@ -631,6 +631,15 @@ apply_patches "scripts/goodies/patches/thermal/relaxed-poll.patch"
 # 'connection in progress' gate never looked at the hotspot interface.
 echo "-- Applying qcacld adapter iterate fix..."
 apply_patches "scripts/goodies/patches/wlan/adapter-iterate-all.patch"
+# qcacld-3.0: bounds checks on received RMF deauth/disassoc and FILS auth frames
+# (CLO 5ad81686, 2ba480bc). Same code on all ROMs; crDroid has an extra check
+# next to the FILS compare, so it gets its own copy.
+echo "-- Applying qcacld LIM frame bounds checks..."
+if [ "$ROM_IMPORT" = "crdroid" ]; then
+    apply_patches "scripts/goodies/patches/wlan/lim-rmf-fils-bounds-crdroid.patch"
+else
+    apply_patches "scripts/goodies/patches/wlan/lim-rmf-fils-bounds.patch"
+fi
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
