@@ -75,8 +75,9 @@ sections below. Small changes are listed too, with their (small) numbers.
   one blocking cross-CPU call per counter; that path was about 1.7% of kernel
   CPU time while scrolling.
 - **Faster `/proc/<pid>/maps`** (Sultan Alsawaf): the line headers are built
-  with table lookups instead of formatted printing; games and profilers read
-  these files with thousands of lines several times a second.
+  with table lookups instead of formatted printing; some games (Unity's
+  garbage collector) read these files, 10,000+ lines long, several times a
+  second.
 - **New frequency limits applied at once**: when the power HAL changes the CPU
   frequency limits (touch and launch boosts), schedutil's forced update looked
   like a slowdown and waited for the down rate limit; it now goes through
@@ -110,8 +111,9 @@ sections below. Small changes are listed too, with their (small) numbers.
 - **GPU memory freed off the real-time GPU thread** (Pixel 4a change, ported):
   freeing a killed app's GPU memory no longer competes with frame work.
 - **GPU dispatcher at the display threads' priority** (real-time 16 instead
-  of 2, as in PixelOS and Sultan's kernels): finished GPU work is retired and
-  its fences signalled sooner when the CPUs are busy.
+  of 2, as in PixelOS and Sultan's kernels): finished GPU work should be
+  retired and its fences signalled sooner when the CPUs are busy (not
+  measured separately).
 - **Display plane QoS registers written only when they change** (Pixel 4a
   change; PixelOS had it), instead of on every plane update.
 
@@ -255,7 +257,8 @@ sections below. Small changes are listed too, with their (small) numbers.
   sensor cannot raise interrupts, so it was polled every 100 ms whenever the
   phone was awake (about ten wakeups a second). Within 15 C of a trip the
   normal rate comes back. With that zone not polled at all, an idle home
-  screen had 38% fewer timer interrupts and 41% fewer rescheduling IPIs.
+  screen had 38% fewer timer interrupts and 41% fewer rescheduling IPIs (the
+  1 s poll itself was not measured separately).
 - **Wi-Fi, storage and rotator suspend and resume in parallel** (as on the
   Pixel 4a and crDroid) instead of one after another on every system suspend.
 - **Deep-sleep counters readable** (`/sys/power/system_sleep/stats`), for
@@ -279,7 +282,7 @@ sections below. Small changes are listed too, with their (small) numbers.
   that opened the GPU, a race in buffer mapping on a freed entry is closed,
   and the GPU-fault dump parser checks its bounds and depth.
 - **Audio amplifier device bounds checks** (tfa98xx: a stack overflow
-  reachable by root), and the Droidspaces container option no longer builds
+  reachable through the amplifier device nodes, i.e. the audio HAL), and the Droidspaces container option no longer builds
   a bare nf_tables core nothing can use.
 - **Wi-Fi frame parsing from access points**: the channel-switch element walk
   could read past its buffer, a rejected reassociation freed its response
@@ -333,7 +336,8 @@ sections below. Small changes are listed too, with their (small) numbers.
 - Panel refresh overclock: not wanted.
 - ADIOS I/O scheduler (ported to 4.14): cold app launches with a background
   writer were not faster than mq-deadline with writeback throttling
-  (Settings 614 vs 634 ms, Camera 458 vs 456 ms, Contacts 45 vs 44 ms).
+  (mq-deadline vs ADIOS: Settings 614 vs 634 ms, Camera 458 vs 456 ms,
+  Contacts 45 vs 44 ms).
 
 ## How to verify on your phone
 
