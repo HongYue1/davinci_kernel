@@ -166,6 +166,8 @@ Same phone, LineageOS 23.2, USB power, fixed brightness, two boots per kernel
 - Wi-Fi no longer copies every cloned TCP transmit buffer.
 - The resume reason now names the wakeup interrupt (battery debugging).
 - Task delay accounting is not built (unused on these ROMs).
+- Lineage Hide now also hardens KernelSU's SELinux hide: apps can't probe
+  privileged SELinux contexts through /sys/fs/selinux to detect root.
 - Installer: tells the ROMs apart by their own version properties and also
   keeps the replaced boot image (gzipped) in /cache.
 
