@@ -77,6 +77,10 @@ sections below. Small changes are listed too, with their (small) numbers.
 - **Faster `/proc/<pid>/maps`** (Sultan Alsawaf): the line headers are built
   with table lookups instead of formatted printing; games and profilers read
   these files with thousands of lines several times a second.
+- **New frequency limits applied at once**: when the power HAL changes the CPU
+  frequency limits (touch and launch boosts), schedutil's forced update looked
+  like a slowdown and waited for the down rate limit; it now goes through
+  immediately.
 
 ## GPU and display
 
@@ -137,6 +141,14 @@ sections below. Small changes are listed too, with their (small) numbers.
   are gone on LineageOS and DerpFest, as on crDroid and PixelOS; the Wi-Fi
   driver's netlink logging service and its 532 KB log pool are off (the same
   lines still reach dmesg).
+- **More free RAM, part 3**: the external audio codec and smart-amp drivers
+  (WCD934x, WSA881x and helpers) are no longer built; davinci has none of that
+  hardware. About 364 KB smaller kernel.
+- **64-byte cache lines** on LineageOS, DerpFest and PixelOS (the Kryo 4xx
+  cores have 64-byte lines; crDroid already used 64): the 8-96 byte kmalloc
+  caches exist again instead of everything small taking 128 bytes, and
+  cache-line padding halves. Unreclaimable slab was about 20 MB lower in our
+  check (the test build carried other changes as well).
 - **Page allocator lock held for shorter stretches** (Sultan Alsawaf; PixelOS
   had it): refilling a per-CPU page list lets go of the zone lock between
   pages when another CPU waits for it.
@@ -216,8 +228,10 @@ sections below. Small changes are listed too, with their (small) numbers.
   wakelock; a SAP association confirm no longer uses an uninitialised
   session id; with the hotspot on, scans and suspend now wait while a client
   is still connecting (the driver skipped the last interface in its check);
-  the max transmit power lookup reads the right table entry. Mobile data
-  (rmnet): safe link changes and IPv6 header parsing.
+  the max transmit power lookup reads the right table entry; the Wi-Fi
+  power driver (icnss) updates its stay-awake count and wakeup source
+  together and no longer turns off a regulator that failed to turn on.
+  Mobile data (rmnet): safe link changes and IPv6 header parsing.
 
 ## Battery and power
 
@@ -267,6 +281,15 @@ sections below. Small changes are listed too, with their (small) numbers.
 - **Audio amplifier device bounds checks** (tfa98xx: a stack overflow
   reachable by root), and the Droidspaces container option no longer builds
   a bare nf_tables core nothing can use.
+- **Wi-Fi frame parsing from access points**: the channel-switch element walk
+  could read past its buffer, a rejected reassociation freed its response
+  twice, and the protected-disconnect and FILS authentication parsers trusted
+  frame lengths (Qualcomm fixes missing on all four ROMs); two send-path fixes
+  in the common Wi-Fi layer (a packet unmapped and then sent again, an
+  unchecked buffer slot index).
+- **Audio DSP replies size-checked** before they are read (a Qualcomm fix the
+  ROMs had lost), and the ultrasound proximity driver no longer copies user
+  data with interrupts off.
 - **ChaCha20 NEON** for ChaCha20-Poly1305 IPsec/IKEv2 VPNs.
 - The GPU driver's "process owns this handle" check is kept and described
   correctly (hardening; the real CVE-2021-1905 fix was already there).
@@ -281,6 +304,8 @@ sections below. Small changes are listed too, with their (small) numbers.
   release zips come with SHA-256 checksums.
 - The flashable zip warns about the wrong ROM, backs up your boot image to
   internal storage and verifies what it wrote.
+- The config check also requires f2fs compression and LZ4 (PixelOS mounts
+  /data with compression), so they cannot drop out of a build unnoticed.
 
 ## Tools
 
@@ -306,6 +331,9 @@ sections below. Small changes are listed too, with their (small) numbers.
   included until measurements show ION costs real CPU time.
 - Silencing binder debug messages: about one line every few minutes.
 - Panel refresh overclock: not wanted.
+- ADIOS I/O scheduler (ported to 4.14): cold app launches with a background
+  writer were not faster than mq-deadline with writeback throttling
+  (Settings 614 vs 634 ms, Camera 458 vs 456 ms, Contacts 45 vs 44 ms).
 
 ## How to verify on your phone
 
