@@ -1,0 +1,200 @@
+diff --git a/drivers/gpu/msm/kgsl.c b/drivers/gpu/msm/kgsl.c
+index 3597fcd95..ec4516de1 100644
+--- a/drivers/gpu/msm/kgsl.c
++++ b/drivers/gpu/msm/kgsl.c
+@@ -638,6 +638,7 @@ int kgsl_context_init(struct kgsl_device_private *dev_priv,
+ 		 */
+ 
+ 		kthread_flush_worker(device->events_worker);
++		kthread_flush_worker(device->events_low_worker);
+ 		id = _kgsl_get_context_id(device);
+ 	}
+ 
+@@ -2112,7 +2113,7 @@ static long gpumem_free_entry_on_timestamp(struct kgsl_device *device,
+ 	kgsl_readtimestamp(device, context, KGSL_TIMESTAMP_RETIRED, &temp);
+ 	trace_kgsl_mem_timestamp_queue(device, entry, context->id, temp,
+ 		timestamp);
+-	ret = kgsl_add_event(device, &context->events,
++	ret = kgsl_add_low_prio_event(device, &context->events,
+ 		timestamp, gpumem_free_func, entry);
+ 
+ 	if (ret)
+@@ -5028,6 +5029,17 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
+ 
+ 	sched_set_fifo(device->events_worker->task);
+ 
++	/* GPU memory frees run here, at normal priority */
++	device->events_low_worker = kthread_create_worker(0, "kgsl-events-low");
++
++	if (IS_ERR(device->events_low_worker)) {
++		status = PTR_ERR(device->events_low_worker);
++		dev_err(device->dev, "Failed to create low priority events worker ret=%d\n", status);
++		kthread_destroy_worker(device->events_worker);
++		device->events_worker = ERR_PTR(status);
++		goto error_pwrctrl_close;
++	}
++
+ 	if (!devm_request_mem_region(device->dev, device->reg_phys,
+ 				device->reg_len, device->name)) {
+ 		KGSL_DRV_ERR(device, "request_mem_region failed\n");
+@@ -5142,8 +5154,10 @@ int kgsl_device_platform_probe(struct kgsl_device *device)
+ error_close_mmu:
+ 	kgsl_mmu_close(device);
+ error_pwrctrl_close:
+-	if (!IS_ERR(device->events_worker))
++	if (!IS_ERR(device->events_worker)) {
++		kthread_destroy_worker(device->events_low_worker);
+ 		kthread_destroy_worker(device->events_worker);
++	}
+ 
+ 	kgsl_pwrctrl_close(device);
+ error:
+@@ -5155,6 +5169,7 @@ EXPORT_SYMBOL(kgsl_device_platform_probe);
+ 
+ void kgsl_device_platform_remove(struct kgsl_device *device)
+ {
++	kthread_destroy_worker(device->events_low_worker);
+ 	kthread_destroy_worker(device->events_worker);
+ 
+ 	kfree(device->dev->dma_parms);
+diff --git a/drivers/gpu/msm/kgsl.h b/drivers/gpu/msm/kgsl.h
+index 4cce6258f..dc2cb4197 100644
+--- a/drivers/gpu/msm/kgsl.h
++++ b/drivers/gpu/msm/kgsl.h
+@@ -324,6 +324,7 @@ struct kgsl_event {
+ 	unsigned int created;
+ 	struct kthread_work work;
+ 	int result;
++	bool low_prio;
+ 	struct kgsl_event_group *group;
+ };
+ 
+diff --git a/drivers/gpu/msm/kgsl_device.h b/drivers/gpu/msm/kgsl_device.h
+index 07a19a758..8652c7ce3 100644
+--- a/drivers/gpu/msm/kgsl_device.h
++++ b/drivers/gpu/msm/kgsl_device.h
+@@ -330,6 +330,7 @@ struct kgsl_device {
+ 
+ 	int reset_counter; /* Track how many GPU core resets have occurred */
+ 	struct kthread_worker *events_worker;
++	struct kthread_worker *events_low_worker;
+ 
+ 	struct device *busmondev; /* pseudo dev for GPU BW voting governor */
+ 
+@@ -740,6 +741,9 @@ bool kgsl_event_pending(struct kgsl_device *device,
+ 		kgsl_event_func func, void *priv);
+ int kgsl_add_event(struct kgsl_device *device, struct kgsl_event_group *group,
+ 		unsigned int timestamp, kgsl_event_func func, void *priv);
++int kgsl_add_low_prio_event(struct kgsl_device *device,
++		struct kgsl_event_group *group, unsigned int timestamp,
++		kgsl_event_func func, void *priv);
+ void kgsl_process_event_group(struct kgsl_device *device,
+ 	struct kgsl_event_group *group);
+ void kgsl_flush_event_group(struct kgsl_device *device,
+diff --git a/drivers/gpu/msm/kgsl_events.c b/drivers/gpu/msm/kgsl_events.c
+index fe60b0e55..566d91a1a 100644
+--- a/drivers/gpu/msm/kgsl_events.c
++++ b/drivers/gpu/msm/kgsl_events.c
+@@ -28,12 +28,23 @@
+ static struct kmem_cache *events_cache;
+ static struct dentry *events_dentry;
+ 
++/*
++ * Low priority events (freeing GPU memory) run on a normal priority worker so
++ * that a large free cannot hold up fence signaling on the SCHED_FIFO one.
++ */
++static inline struct kthread_worker *event_worker(struct kgsl_device *device,
++		struct kgsl_event *event)
++{
++	return event->low_prio ? device->events_low_worker :
++		device->events_worker;
++}
++
+ static inline void signal_event(struct kgsl_device *device,
+ 		struct kgsl_event *event, int result)
+ {
+ 	list_del(&event->node);
+ 	event->result = result;
+-	kthread_queue_work(device->events_worker, &event->work);
++	kthread_queue_work(event_worker(device, event), &event->work);
+ }
+ 
+ /**
+@@ -237,16 +248,9 @@ bool kgsl_event_pending(struct kgsl_device *device,
+ 	spin_unlock(&group->lock);
+ 	return result;
+ }
+-/**
+- * kgsl_add_event() - Add a new GPU event to a group
+- * @device: Pointer to a KGSL device
+- * @group: Pointer to the group to add the event to
+- * @timestamp: Timestamp that the event will expire on
+- * @func: Callback function for the event
+- * @priv: Private data to send to the callback function
+- */
+-int kgsl_add_event(struct kgsl_device *device, struct kgsl_event_group *group,
+-		unsigned int timestamp, kgsl_event_func func, void *priv)
++static int kgsl_add_event_common(struct kgsl_device *device,
++		struct kgsl_event_group *group, unsigned int timestamp,
++		kgsl_event_func func, void *priv, bool low_prio)
+ {
+ 	unsigned int queued;
+ 	struct kgsl_context *context = group->context;
+@@ -286,6 +290,7 @@ int kgsl_add_event(struct kgsl_device *device, struct kgsl_event_group *group,
+ 	event->func = func;
+ 	event->created = jiffies;
+ 	event->group = group;
++	event->low_prio = low_prio;
+ 
+ 	kthread_init_work(&event->work, _kgsl_event_worker);
+ 
+@@ -302,7 +307,7 @@ int kgsl_add_event(struct kgsl_device *device, struct kgsl_event_group *group,
+ 
+ 	if (timestamp_cmp(retired, timestamp) >= 0) {
+ 		event->result = KGSL_EVENT_RETIRED;
+-		kthread_queue_work(device->events_worker, &event->work);
++		kthread_queue_work(event_worker(device, event), &event->work);
+ 		spin_unlock(&group->lock);
+ 		return 0;
+ 	}
+@@ -314,8 +319,40 @@ int kgsl_add_event(struct kgsl_device *device, struct kgsl_event_group *group,
+ 
+ 	return 0;
+ }
++
++/**
++ * kgsl_add_event() - Add a new GPU event to a group
++ * @device: Pointer to a KGSL device
++ * @group: Pointer to the group to add the event to
++ * @timestamp: Timestamp that the event will expire on
++ * @func: Callback function for the event
++ * @priv: Private data to send to the callback function
++ */
++int kgsl_add_event(struct kgsl_device *device, struct kgsl_event_group *group,
++		unsigned int timestamp, kgsl_event_func func, void *priv)
++{
++	return kgsl_add_event_common(device, group, timestamp, func, priv,
++		false);
++}
+ EXPORT_SYMBOL(kgsl_add_event);
+ 
++/**
++ * kgsl_add_low_prio_event() - Add a new GPU event that runs at normal priority
++ * @device: Pointer to a KGSL device
++ * @group: Pointer to the group to add the event to
++ * @timestamp: Timestamp that the event will expire on
++ * @func: Callback function for the event
++ * @priv: Private data to send to the callback function
++ */
++int kgsl_add_low_prio_event(struct kgsl_device *device,
++		struct kgsl_event_group *group, unsigned int timestamp,
++		kgsl_event_func func, void *priv)
++{
++	return kgsl_add_event_common(device, group, timestamp, func, priv,
++		true);
++}
++EXPORT_SYMBOL(kgsl_add_low_prio_event);
++
+ static DEFINE_RWLOCK(group_lock);
+ static LIST_HEAD(group_list);
+ 

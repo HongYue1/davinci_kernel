@@ -198,6 +198,16 @@ else
     gh_warn "adreno.c: qcom,pm-qos-active-latency parsing not found, kgsl PM QoS left as is"
 fi
 
+# kgsl: GPU memory freed on a timestamp (GPUMEM_FREE_ON_TIMESTAMP, GPUOBJ_FREE)
+# was released on the SCHED_FIFO kgsl-events worker that also signals fences,
+# so freeing a large buffer (app close, LMK kill) delayed every app's frames.
+# Run those frees on a normal-priority worker (Google's Pixel 4a kernel does the
+# same). PixelOS signals events from a normal workqueue already.
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying kgsl-lowprio-free..."
+    apply_patches "scripts/goodies/patches/kgsl-lowprio-free/common.patch"
+fi
+
 # PixelOS lags LineageOS on vendor security fixes for the same SoC (adsprpc
 # CVE-2024-43047, kgsl, smcinvoke, npu, Wi-Fi, audio DSP, camera, usb).
 # Refreshed LOS commits; already-present ones are skipped. Must run before the
