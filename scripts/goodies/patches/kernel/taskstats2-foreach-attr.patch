@@ -1,0 +1,22 @@
+taskstats: reject a TASKSTATS2 dump without its FOREACH attribute
+
+taskstats2_foreach() (CAF taskstats2) read the TASKSTATS_TYPE_FOREACH attribute
+with nla_get_u32() without checking that nla_find() found it or that it holds a
+u32. A dump request without it dereferenced NULL inside genl_lock_dumpit(),
+i.e. with genl_mutex held, so the oops also left every later generic netlink
+request (nl80211, taskstats, ...) blocked until reboot. Return -EINVAL instead.
+
+---
+diff --git a/kernel/taskstats.c b/kernel/taskstats.c
+index 14460de10..36305a509 100644
+--- a/kernel/taskstats.c
++++ b/kernel/taskstats.c
+@@ -840,6 +840,8 @@ static int taskstats2_foreach(struct sk_buff *skb, struct netlink_callback *cb)
+ 	nla = nla_find(nlmsg_attrdata(cb->nlh, GENL_HDRLEN),
+ 			nlmsg_attrlen(cb->nlh, GENL_HDRLEN),
+ 			TASKSTATS_TYPE_FOREACH);
++	if (!nla || nla_len(nla) < sizeof(u32))
++		return -EINVAL;
+ 	buf  = nla_get_u32(nla);
+ 	oom_score_min = (short) (buf & 0xFFFF);
+ 	oom_score_max = (short) ((buf >> 16) & 0xFFFF);
