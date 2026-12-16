@@ -682,6 +682,13 @@ echo "CONFIG_TCP_CONG_WESTWOOD=n" >> $MAIN_DEFCONFIG
 # Checkpoint/restore
 echo "CONFIG_CHECKPOINT_RESTORE=y" >> $MAIN_DEFCONFIG
 
+# DerpFest's defconfig turns on init_on_alloc: every page and slab object is
+# zeroed when allocated (page cache fills, skbs, kmalloc), a steady CPU and
+# memory-bandwidth cost. The other three ROMs leave it off; so does DerpFest now.
+if [ "$ROM_IMPORT" = "derpfest" ]; then
+    echo "CONFIG_INIT_ON_ALLOC_DEFAULT_ON=n" >> $MAIN_DEFCONFIG
+fi
+
 # ARMv8.1 LSE atomics (A76 + A55 both have them; LL/SC fallback patched out at boot)
 echo "CONFIG_ARM64_LSE_ATOMICS=y" >> $MAIN_DEFCONFIG
 
