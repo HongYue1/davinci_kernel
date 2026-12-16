@@ -255,6 +255,11 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/ufs/clk-gating-highpri.patch" ;;
 esac
 
+# qcacld: a WoW wake for roam preauth fell through to 'return' and never took
+# its 2 s wakelock (same code on all 4 ROMs; later CAF has the break).
+echo "-- Applying qcacld WoW roam preauth wakelock fix..."
+apply_patches "scripts/goodies/patches/wlan/wow-roam-preauth-wakelock.patch"
+
 # Common configs for 4.14
 echo "-- Tuning default configs..."
 echo "CONFIG_LTO_CLANG=y" >> $MAIN_DEFCONFIG
