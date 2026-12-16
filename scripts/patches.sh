@@ -220,6 +220,15 @@ fi
 echo "-- Applying upstream USB/HID fixes missing from openela 4.14..."
 apply_patches "scripts/goodies/patches/usb/upstream-2025.patch"
 
+# cgroup v2 freezer backport fixes: no wake_up_process() on every cgroup move
+# (upstream 742e8cd3e1ba, all ROMs); LineageOS also lacks the ptrace_stop()
+# frozen-state fixes (05b289263772, 937c6b27c73e) the other trees carry.
+echo "-- Applying cgroup freezer fixes..."
+apply_patches "scripts/goodies/patches/cgroup/freezer-migrate.patch"
+if [ "$ROM_IMPORT" = "lineageos" ]; then
+    apply_patches "scripts/goodies/patches/cgroup/ptrace-frozen-lineageos.patch"
+fi
+
 # ufs-qcom PM QoS: create the knobs (pm_qos_enable, pm_qos_latency_us) and start with the vote off;
 # PixelOS and crDroid dropped UFS PM QoS from ufs-qcom altogether.
 case "$ROM_IMPORT" in

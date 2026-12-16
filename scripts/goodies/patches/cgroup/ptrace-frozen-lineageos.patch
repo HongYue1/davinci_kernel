@@ -1,0 +1,21 @@
+signal: leave the cgroup v2 frozen state in ptrace_stop()
+
+Backport of upstream 05b289263772 ("signal: unconditionally leave the frozen state in ptrace_stop()", Roman Gushchin, v5.2) and 937c6b27c73e ("cgroup: freezer: call cgroup_enter_frozen() with preemption disabled in ptrace_stop()", Roman Gushchin, v5.3), which the LineageOS cgroup v2 freezer backport lacks (PixelOS, DerpFest and crDroid have both). A traced task left ptrace_stop() still marked frozen, so TIF_SIGPENDING stayed set and an interruptible syscall under strace returned ERESTARTSYS forever.
+
+---
+diff --git a/kernel/signal.c b/kernel/signal.c
+index 90a83e5e1..6038903d9 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -1966,9 +1966,10 @@ static void ptrace_stop(int exit_code, int why, int clear_code, siginfo_t *info)
+ 		 */
+ 		preempt_disable();
+ 		read_unlock(&tasklist_lock);
+-		preempt_enable_no_resched();
+ 		cgroup_enter_frozen();
++		preempt_enable_no_resched();
+ 		freezable_schedule();
++		cgroup_leave_frozen(true);
+ 	} else {
+ 		/*
+ 		 * By the time we got the lock, our tracer went away.
