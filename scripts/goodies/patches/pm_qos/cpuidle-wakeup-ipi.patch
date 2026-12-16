@@ -1,0 +1,162 @@
+cpuidle: wake only CPUs that are in an idle state on a PM QoS change, with IPI_WAKEUP
+
+From Sultan Alsawaf's sm8150 4.14 kernel (floral 17586b41e105, a982d59293df,
+a1e98d08cda0): the CPU_DMA_LATENCY notifier ran wake_up_if_idle() (RCU read
+lock + rq lock per CPU) for every CPU in the changed mask. Track the CPUs that
+are inside psci_enter_sleep() in an atomic mask and send them an empty
+IPI_WAKEUP, which is now allowed outside the ACPI parking protocol.
+
+---
+diff --git a/arch/arm64/include/asm/smp.h b/arch/arm64/include/asm/smp.h
+index f82b447bd..b58ea9338 100644
+--- a/arch/arm64/include/asm/smp.h
++++ b/arch/arm64/include/asm/smp.h
+@@ -95,14 +95,7 @@ extern void secondary_entry(void);
+ extern void arch_send_call_function_single_ipi(int cpu);
+ extern void arch_send_call_function_ipi_mask(const struct cpumask *mask);
+ 
+-#ifdef CONFIG_ARM64_ACPI_PARKING_PROTOCOL
+ extern void arch_send_wakeup_ipi_mask(const struct cpumask *mask);
+-#else
+-static inline void arch_send_wakeup_ipi_mask(const struct cpumask *mask)
+-{
+-	BUILD_BUG();
+-}
+-#endif
+ 
+ extern int __cpu_disable(void);
+ 
+diff --git a/arch/arm64/kernel/smp.c b/arch/arm64/kernel/smp.c
+index edde7b174..0441e9526 100644
+--- a/arch/arm64/kernel/smp.c
++++ b/arch/arm64/kernel/smp.c
+@@ -798,12 +798,10 @@ void arch_send_call_function_single_ipi(int cpu)
+ 	smp_cross_call_common(cpumask_of(cpu), IPI_CALL_FUNC);
+ }
+ 
+-#ifdef CONFIG_ARM64_ACPI_PARKING_PROTOCOL
+ void arch_send_wakeup_ipi_mask(const struct cpumask *mask)
+ {
+ 	smp_cross_call_common(mask, IPI_WAKEUP);
+ }
+-#endif
+ 
+ #ifdef CONFIG_IRQ_WORK
+ void arch_irq_work_raise(void)
+@@ -921,13 +919,8 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
+ 		break;
+ #endif
+ 
+-#ifdef CONFIG_ARM64_ACPI_PARKING_PROTOCOL
+ 	case IPI_WAKEUP:
+-		WARN_ONCE(!acpi_parking_protocol_valid(cpu),
+-			  "CPU%u: Wake-up IPI outside the ACPI parking protocol\n",
+-			  cpu);
+ 		break;
+-#endif
+ 
+ 	default:
+ 		pr_crit("CPU%u: Unknown IPI message 0x%x\n", cpu, ipinr);
+diff --git a/drivers/cpuidle/cpuidle.c b/drivers/cpuidle/cpuidle.c
+index ee866c30c..91e9c0877 100644
+--- a/drivers/cpuidle/cpuidle.c
++++ b/drivers/cpuidle/cpuidle.c
+@@ -37,6 +37,24 @@ static int enabled_devices;
+ static int off __read_mostly;
+ static int initialized __read_mostly;
+ 
++#ifdef CONFIG_SMP
++static atomic_t idled = ATOMIC_INIT(0);
++
++#if NR_CPUS > 32
++#error idled CPU mask not big enough for NR_CPUS
++#endif
++
++void cpuidle_set_idle_cpu(unsigned int cpu)
++{
++	atomic_or(BIT(cpu), &idled);
++}
++
++void cpuidle_clear_idle_cpu(unsigned int cpu)
++{
++	atomic_andnot(BIT(cpu), &idled);
++}
++#endif
++
+ int cpuidle_disabled(void)
+ {
+ 	return off;
+@@ -641,27 +659,6 @@ int cpuidle_register(struct cpuidle_driver *drv,
+ EXPORT_SYMBOL_GPL(cpuidle_register);
+ 
+ #ifdef CONFIG_SMP
+-
+-static void wake_up_idle_cpus(void *v)
+-{
+-	int cpu;
+-	struct cpumask cpus;
+-
+-	preempt_disable();
+-	if (v) {
+-		cpumask_andnot(&cpus, v, cpu_isolated_mask);
+-		cpumask_and(&cpus, &cpus, cpu_online_mask);
+-	} else
+-		cpumask_andnot(&cpus, cpu_online_mask, cpu_isolated_mask);
+-
+-	for_each_cpu(cpu, &cpus) {
+-		if (cpu == smp_processor_id())
+-			continue;
+-		wake_up_if_idle(cpu);
+-	}
+-	preempt_enable();
+-}
+-
+ /*
+  * This function gets called when a part of the kernel has a new latency
+  * requirement.  This means we need to get only those processors out of their
+@@ -671,7 +668,13 @@ static void wake_up_idle_cpus(void *v)
+ static int cpuidle_latency_notify(struct notifier_block *b,
+ 		unsigned long l, void *v)
+ {
+-	wake_up_idle_cpus(v);
++	unsigned long cpus = atomic_read(&idled) & *cpumask_bits(to_cpumask(v));
++
++	/* Use READ_ONCE to get the isolated mask outside cpu_add_remove_lock */
++	cpus &= ~READ_ONCE(*cpumask_bits(cpu_isolated_mask));
++	if (cpus)
++		arch_send_wakeup_ipi_mask(to_cpumask(&cpus));
++
+ 	return NOTIFY_OK;
+ }
+ 
+diff --git a/drivers/cpuidle/lpm-levels.c b/drivers/cpuidle/lpm-levels.c
+index b2c958a79..39c4dd6bb 100644
+--- a/drivers/cpuidle/lpm-levels.c
++++ b/drivers/cpuidle/lpm-levels.c
+@@ -1503,7 +1503,9 @@ static int lpm_cpuidle_enter(struct cpuidle_device *dev,
+ 	if (need_resched())
+ 		goto exit;
+ 
++	cpuidle_set_idle_cpu(dev->cpu);
+ 	success = psci_enter_sleep(cpu, idx, true);
++	cpuidle_clear_idle_cpu(dev->cpu);
+ 
+ exit:
+ 	end_time = ktime_to_ns(ktime_get());
+diff --git a/include/linux/cpuidle.h b/include/linux/cpuidle.h
+index 113a14833..4d4c1065d 100644
+--- a/include/linux/cpuidle.h
++++ b/include/linux/cpuidle.h
+@@ -277,4 +277,12 @@ static inline int cpuidle_register_governor(struct cpuidle_governor *gov)
+ 	__ret ? -1 : idx;					\
+ })
+ 
++#ifdef CONFIG_SMP
++void cpuidle_set_idle_cpu(unsigned int cpu);
++void cpuidle_clear_idle_cpu(unsigned int cpu);
++#else
++static inline void cpuidle_set_idle_cpu(unsigned int cpu) { }
++static inline void cpuidle_clear_idle_cpu(unsigned int cpu) { }
++#endif
++
+ #endif /* _LINUX_CPUIDLE_H */

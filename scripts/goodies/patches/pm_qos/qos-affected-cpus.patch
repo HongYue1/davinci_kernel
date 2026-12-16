@@ -1,0 +1,146 @@
+PM / QoS: recompute only the CPUs a CPU_DMA_LATENCY request can change
+
+pm_qos_set_value_for_cpus() rebuilt every CPU's target from every request on
+each add, update and remove, under the global pm_qos_lock with IRQs off.
+kgsl adds and removes a request around every ioctl, so this ran thousands of
+times a second while rendering.
+
+CPU_DMA_LATENCY is a PM_QOS_MIN class with a value-sorted plist, so look only
+at the CPUs the request can change (its cpus_affine, and on update or removal
+the CPUs whose target came from its old value, which also covers CPUs dropped
+from cpus_affine by an IRQ affinity change), let the first request covering a
+CPU set it, and stop when all are set. An added request that lowers no target
+changes nothing. Same idea as Sultan Alsawaf's floral a6e16b6e20ee,
+7a2bc35524a8 and 4ad8c50b26ab, kept on struct cpumask and the timeout API.
+
+---
+diff --git a/kernel/power/qos.c b/kernel/power/qos.c
+index adf8b2006..5185d4005 100644
+--- a/kernel/power/qos.c
++++ b/kernel/power/qos.c
+@@ -267,21 +267,13 @@ static const struct file_operations pm_qos_debug_fops = {
+ 	.release        = single_release,
+ };
+ 
+-static inline int pm_qos_set_value_for_cpus(struct pm_qos_constraints *c,
++static int pm_qos_set_value_for_all_cpus(struct pm_qos_constraints *c,
+ 		struct cpumask *cpus)
+ {
+ 	struct pm_qos_request *req = NULL;
+ 	int cpu;
+ 	s32 qos_val[NR_CPUS] = { [0 ... (NR_CPUS - 1)] = c->default_value };
+ 
+-	/*
+-	 * pm_qos_constraints can be from different classes,
+-	 * Update cpumask only only for CPU_DMA_LATENCY classes
+-	 */
+-
+-	if (c != pm_qos_array[PM_QOS_CPU_DMA_LATENCY]->constraints)
+-		return -EINVAL;
+-
+ 	plist_for_each_entry(req, &c->list, node) {
+ 		for_each_cpu(cpu, &req->cpus_affine) {
+ 			switch (c->type) {
+@@ -311,6 +303,80 @@ static inline int pm_qos_set_value_for_cpus(struct pm_qos_constraints *c,
+ 	return 0;
+ }
+ 
++/*
++ * CPU_DMA_LATENCY is a PM_QOS_MIN class and its plist is sorted by value, so
++ * only the CPUs whose target the request can change need a look: the CPUs it
++ * is affine to, and on update or removal also the CPUs whose target came from
++ * its old value (they may have been dropped from cpus_affine meanwhile, e.g.
++ * on an IRQ affinity change). The first request on the list that covers a CPU
++ * sets its target. Adding a request that lowers no target changes nothing.
++ */
++static inline int pm_qos_set_value_for_cpus(struct pm_qos_constraints *c,
++		struct plist_node *node, enum pm_qos_req_action action,
++		s32 old_prio, struct cpumask *cpus)
++{
++	struct pm_qos_request *req;
++	struct cpumask todo, hit;
++	int cpu;
++
++	/*
++	 * pm_qos_constraints can be from different classes,
++	 * Update cpumask only only for CPU_DMA_LATENCY classes
++	 */
++
++	if (c != pm_qos_array[PM_QOS_CPU_DMA_LATENCY]->constraints)
++		return -EINVAL;
++
++	if (unlikely(c->type != PM_QOS_MIN))
++		return pm_qos_set_value_for_all_cpus(c, cpus);
++
++	req = container_of(node, struct pm_qos_request, node);
++	cpumask_and(&todo, &req->cpus_affine, cpu_possible_mask);
++
++	if (action == PM_QOS_ADD_REQ) {
++		bool lowers = false;
++
++		for_each_cpu(cpu, &todo) {
++			if (node->prio < c->target_per_cpu[cpu]) {
++				lowers = true;
++				break;
++			}
++		}
++		if (!lowers)
++			return 0;
++	} else {
++		for_each_possible_cpu(cpu) {
++			if (c->target_per_cpu[cpu] == old_prio)
++				cpumask_set_cpu(cpu, &todo);
++		}
++	}
++
++	plist_for_each_entry(req, &c->list, node) {
++		if (!cpumask_and(&hit, &req->cpus_affine, &todo))
++			continue;
++
++		for_each_cpu(cpu, &hit) {
++			if (c->target_per_cpu[cpu] != req->node.prio) {
++				c->target_per_cpu[cpu] = req->node.prio;
++				cpumask_set_cpu(cpu, cpus);
++			}
++		}
++
++		cpumask_andnot(&todo, &todo, &hit);
++		if (cpumask_empty(&todo))
++			return 0;
++	}
++
++	for_each_cpu(cpu, &todo) {
++		if (c->target_per_cpu[cpu] != c->default_value) {
++			c->target_per_cpu[cpu] = c->default_value;
++			cpumask_set_cpu(cpu, cpus);
++		}
++	}
++
++	return 0;
++}
++
+ /**
+  * pm_qos_update_target - manages the constraints list and calls the notifiers
+  *  if needed
+@@ -328,10 +394,12 @@ int pm_qos_update_target(struct pm_qos_constraints *c, struct plist_node *node,
+ 	unsigned long flags;
+ 	int prev_value, curr_value, new_value;
+ 	struct cpumask cpus;
++	s32 old_prio;
+ 	int ret;
+ 
+ 	spin_lock_irqsave(&pm_qos_lock, flags);
+ 	prev_value = pm_qos_get_value(c);
++	old_prio = node->prio;
+ 	if (value == PM_QOS_DEFAULT_VALUE)
+ 		new_value = c->default_value;
+ 	else
+@@ -360,7 +428,7 @@ int pm_qos_update_target(struct pm_qos_constraints *c, struct plist_node *node,
+ 	curr_value = pm_qos_get_value(c);
+ 	cpumask_clear(&cpus);
+ 	pm_qos_set_value(c, curr_value);
+-	ret = pm_qos_set_value_for_cpus(c, &cpus);
++	ret = pm_qos_set_value_for_cpus(c, node, action, old_prio, &cpus);
+ 
+ 	spin_unlock_irqrestore(&pm_qos_lock, flags);
+ 
