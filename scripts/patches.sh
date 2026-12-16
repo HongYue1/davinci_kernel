@@ -218,6 +218,35 @@ fi
 echo "-- Applying display/vsync-notify-off..."
 apply_patches "scripts/goodies/patches/display/vsync-notify-off/common.patch"
 
+# kgsl dispatcher worker at the display commit threads' FIFO priority (16, as
+# Sultan's floral and PixelOS) instead of 2, level with SurfaceFlinger/audio.
+if [ "$ROM_IMPORT" != "pixelos" ]; then
+    echo "-- Applying kgsl worker priority patch..."
+    apply_patches "scripts/goodies/patches/kgsl/worker-prio.patch"
+fi
+
+# kgsl GPU-fault snapshot IB parser: recursion limit, packet bounds, header
+# read once (CLO a99bae96, d0111dc8, d3f61ab3). crDroid and PixelOS do not
+# build the snapshot code.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying kgsl IB parser hardening..."
+        apply_patches "scripts/goodies/patches/kgsl/cp-parser-hardening.patch" ;;
+esac
+
+# kgsl: mmap limited to the opening process like the ioctls, and no map_count
+# update on an entry that is being freed (CLO cf0cc17f, 76e43c64). All ROMs.
+echo "-- Applying kgsl mmap owner check..."
+apply_patches "scripts/goodies/patches/kgsl/mmap-owner.patch"
+
+# kgsl: no GPU fault snapshot memory (2 MB + ~450 KB crash dumper buffers held
+# forever for a root-only dump); crDroid and PixelOS do not build snapshot.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying kgsl snapshot-off..."
+        apply_patches "scripts/goodies/patches/kgsl/snapshot-off.patch" ;;
+esac
+
 # Display: drop the sde encoder's 300 us CPU_DMA_LATENCY vote on CPU0-1 (held
 # them in WFI for every frame stream); PixelOS and crDroid ship without it.
 if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then

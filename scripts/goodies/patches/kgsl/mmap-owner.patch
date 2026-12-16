@@ -1,0 +1,38 @@
+msm: kgsl: owner-only mmap, no map_count on a dying entry
+
+kgsl_mmap() mapped the opener's GPU memory into any process holding the fd; only the ioctls were limited to the opening process. Apply the same check to mmap (CLO graphics-kernel cf0cc17f does it with the opener's mm). kgsl_gpumem_vm_open() also bumped map_count on an entry whose refcount had already dropped to zero; return instead (CLO 76e43c64).
+
+---
+diff --git a/drivers/gpu/msm/kgsl.c b/drivers/gpu/msm/kgsl.c
+index 23a394f..7615e66 100644
+--- a/drivers/gpu/msm/kgsl.c
++++ b/drivers/gpu/msm/kgsl.c
+@@ -4416,8 +4416,11 @@ static void kgsl_gpumem_vm_open(struct vm_area_struct *vma)
+ {
+ 	struct kgsl_mem_entry *entry = vma->vm_private_data;
+ 
+-	if (kgsl_mem_entry_get(entry) == 0)
++	/* the entry is already on its way out: do not touch it */
++	if (kgsl_mem_entry_get(entry) == 0) {
+ 		vma->vm_private_data = NULL;
++		return;
++	}
+ 
+ 	atomic_inc(&entry->map_count);
+ }
+@@ -4789,6 +4792,15 @@ static int kgsl_mmap(struct file *file, struct vm_area_struct *vma)
+ 	struct kgsl_mem_entry *entry = NULL;
+ 	struct kgsl_device *device = dev_priv->device;
+ 
++	/*
++	 * Only the process that opened the device may map its memory, as for
++	 * the ioctls: a passed or inherited fd must not reach another
++	 * process's GPU buffers.
++	 */
++	if (unlikely(private &&
++		     pid_nr(private->pid) != task_tgid_nr(current)))
++		return -EPERM;
++
+ 	/* Handle leagacy behavior for memstore */
+ 
+ 	if (vma_offset == (unsigned long) device->memstore.gpuaddr)
