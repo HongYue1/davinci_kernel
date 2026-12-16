@@ -482,6 +482,11 @@ apply_patches "scripts/goodies/patches/usb/dwc3-crashfix.patch"
 # on failure, so the error path must not free it again. Same file on all ROMs.
 echo "-- Applying ALSA pcm control error-path fix..."
 apply_patches "scripts/goodies/patches/audio/pcm-ctl-double-free.patch"
+# msm-pcm-routing: the (Listen) App Type Config controls accepted negative
+# counts, which the int truncation can turn into a loop past the 16-entry
+# table (CLO 6678bc64391f, all ROMs)
+echo "-- Applying audio app type count check..."
+apply_patches "scripts/goodies/patches/audio/routing-app-type-neg.patch"
 # qcacld csr_get_cfg_max_tx_power(): no 0-byte malloc (error log on every
 # connect; PixelOS/crDroid have the check) and range-check the entry whose
 # power is returned (all ROMs).
