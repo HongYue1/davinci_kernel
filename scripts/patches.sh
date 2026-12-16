@@ -255,6 +255,9 @@ if grep -q '^CONFIG_WLAN_LOGGING_SOCK_SVC := y$' "$QCACLD_CFG"; then
     echo "-- Building qcacld without the netlink logging service..."
     sed -i 's/^CONFIG_WLAN_LOGGING_SOCK_SVC := y$/CONFIG_WLAN_LOGGING_SOCK_SVC := n/' "$QCACLD_CFG"
 fi
+# Without the service, print only FATAL..INFO at their own levels, as the
+# service's console path did (PixelOS printed every level at KERN_ERR).
+apply_patches "scripts/goodies/patches/wlan/qdf-trace-console-levels.patch"
 
 # UFS clock-ungate work on a WQ_HIGHPRI queue (the first I/O after a 10 ms idle
 # gap waits for it); PixelOS and crDroid already have this.
