@@ -1,0 +1,13 @@
+diff --git a/drivers/gpu/drm/msm/dsi-staging/dsi_display.c b/drivers/gpu/drm/msm/dsi-staging/dsi_display.c
+index 6a136e1df..800dd5348 100644
+--- a/drivers/gpu/drm/msm/dsi-staging/dsi_display.c
++++ b/drivers/gpu/drm/msm/dsi-staging/dsi_display.c
+@@ -5113,7 +5113,7 @@ static ssize_t sysfs_doze_status_write(struct device *dev,
+ static ssize_t sysfs_doze_mode_read(struct device *dev,
+ 	struct device_attribute *attr, char *buf)
+ {
+-	enum dsi_doze_mode_type doze_mode;
++	enum dsi_doze_mode_type doze_mode = DSI_DOZE_LPM;
+ 	struct dsi_display *display;
+ 	struct dsi_panel *panel;
+ 
