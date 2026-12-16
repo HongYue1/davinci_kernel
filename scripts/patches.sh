@@ -175,6 +175,14 @@ esac
 echo "-- Applying kgsl mmap owner check..."
 apply_patches "scripts/goodies/patches/kgsl/mmap-owner.patch"
 
+# kgsl: no GPU fault snapshot memory (2 MB + ~450 KB crash dumper buffers held
+# forever for a root-only dump); crDroid and PixelOS do not build snapshot.
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying kgsl snapshot-off..."
+        apply_patches "scripts/goodies/patches/kgsl/snapshot-off.patch" ;;
+esac
+
 # Display: drop the sde encoder's 300 us CPU_DMA_LATENCY vote on CPU0-1 (held
 # them in WFI for every frame stream); PixelOS and crDroid ship without it.
 if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then

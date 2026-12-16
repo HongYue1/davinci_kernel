@@ -1,0 +1,41 @@
+msm: kgsl: do not reserve GPU snapshot memory
+
+The GPU fault snapshot kept a 2 MB kzalloc (qcom,snapshot-size) and the a6xx crash dumper's ~450 KB of buffers for the device's lifetime, for a dump that only root can read, and every fault recovery waited while it was written. crDroid and PixelOS build the snapshot code out; here set the size to 0, which the driver treats as snapshot disabled, and skip the crash dumper setup in that case.
+
+---
+diff --git a/drivers/gpu/msm/kgsl_snapshot.c b/drivers/gpu/msm/kgsl_snapshot.c
+index a1cb041..652f190 100644
+--- a/drivers/gpu/msm/kgsl_snapshot.c
++++ b/drivers/gpu/msm/kgsl_snapshot.c
+@@ -1108,9 +1108,13 @@ int kgsl_device_snapshot_init(struct kgsl_device *device)
+ {
+ 	int ret;
+ 
+-	if (kgsl_property_read_u32(device, "qcom,snapshot-size",
+-		(unsigned int *) &(device->snapshot_memory.size)))
+-		device->snapshot_memory.size = KGSL_SNAPSHOT_MEMSIZE;
++	/*
++	 * No GPU snapshot (as crDroid and PixelOS). The dump is only
++	 * readable by root through sysfs, costs a 2 MB contiguous allocation
++	 * for the device's lifetime and stalls every GPU fault recovery while
++	 * it is written. Size 0 is the driver's own 'snapshot disabled' state.
++	 */
++	device->snapshot_memory.size = 0;
+ 
+ 	/*
+ 	 * Choosing a memory size of 0 is essentially the same as disabling
+diff --git a/drivers/gpu/msm/adreno_a6xx_snapshot.c b/drivers/gpu/msm/adreno_a6xx_snapshot.c
+index f12b4bb..eddf57a 100644
+--- a/drivers/gpu/msm/adreno_a6xx_snapshot.c
++++ b/drivers/gpu/msm/adreno_a6xx_snapshot.c
+@@ -1833,6 +1833,10 @@ void a6xx_crashdump_init(struct adreno_device *adreno_dev)
+ 		a6xx_crashdump_registers.gpuaddr != 0)
+ 		return;
+ 
++	/* No snapshot memory: the crash dumper (~450 KB of buffers) never runs */
++	if (!device->snapshot_memory.size)
++		return;
++
+ 	/*
+ 	 * We need to allocate two buffers:
+ 	 * 1 - the buffer to hold the draw script
