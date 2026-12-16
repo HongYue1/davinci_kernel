@@ -391,6 +391,11 @@ else
     apply_patches "scripts/goodies/patches/adsprpc/common.patch"
 fi
 
+# adsprpc: an invalid channel id in invoke jumped to the exit path, which
+# indexes the channel array with it (Google's Pixel 4a kernel, all ROMs)
+echo "-- Applying adsprpc invalid channel id fix..."
+apply_patches "scripts/goodies/patches/adsprpc/invalid-cid.patch"
+
 # rmnet: the ingress headroom expansion runs in NAPI softirq context but used
 # GFP_KERNEL (crDroid and PixelOS already have GFP_ATOMIC).
 case "$ROM_IMPORT" in
