@@ -762,6 +762,13 @@ grep -qE '^#define L1_CACHE_SHIFT[[:space:]]+\(?6\)?$' "$CACHE_H" \
 
 # ARMv8.1 LSE atomics (A76 + A55 both have them; LL/SC fallback patched out at boot)
 echo "CONFIG_ARM64_LSE_ATOMICS=y" >> $MAIN_DEFCONFIG
+# LSE atomics on a cold line are slower than LL/SC on Kryo 4xx unless the operand
+# is prefetched for store first (prfm pstl1strm, as the LL/SC versions already do)
+echo "-- Applying LSE atomics operand prefetch..."
+case "$ROM_IMPORT" in
+    lineageos|derpfest) apply_patches "scripts/goodies/patches/arm64/lse-prefetch/lineageos.patch" ;;
+    *)                  apply_patches "scripts/goodies/patches/arm64/lse-prefetch/crdroid.patch" ;;
+esac
 
 # 32-bit vDSO (patched in above for LOS/DerpFest/crDroid, already in PixelOS)
 echo "CONFIG_COMPAT_VDSO=y" >> $MAIN_DEFCONFIG
