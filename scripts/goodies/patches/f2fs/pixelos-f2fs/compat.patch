@@ -1,0 +1,154 @@
+Subject: [PATCH] f2fs: build the PixelOS f2fs on LineageOS-family trees
+
+The PixelOS fs/f2fs (f2fs-stable linux-4.14.y + Android inline crypto) is
+written against newer fscrypt/fsverity/VFS helpers than LineageOS,
+DerpFest and crDroid carry. Map them to what these trees have:
+- attach_page_private()/detach_page_private() already come from pagemap.h
+- generic_set_encrypted_ci_d_ops() takes (dir, dentry) here
+- fscrypt_name.is_ciphertext_name is the older name of is_nokey_name
+- sb_has_enc_strict_mode() is the older name of sb_has_strict_encoding()
+- fiemap_check_flags(): the 4.14 VFS already clamps the range and syncs
+- no FS_IOC_READ_VERITY_METADATA (fs/verity here has no read_metadata)
+
+---
+diff --git a/fs/f2fs/data.c b/fs/f2fs/data.c
+index 71263631f..a0b662d48 100644
+--- a/fs/f2fs/data.c
++++ b/fs/f2fs/data.c
+@@ -1939,8 +1939,7 @@ int f2fs_fiemap(struct inode *inode, struct fiemap_extent_info *fieinfo,
+ 			return ret;
+ 	}
+ 
+-	ret = fiemap_prep(inode, fieinfo, start, &len,
+-			FIEMAP_FLAG_SYNC | FIEMAP_FLAG_XATTR);
++	ret = fiemap_check_flags(fieinfo, FIEMAP_FLAG_SYNC | FIEMAP_FLAG_XATTR);
+ 	if (ret)
+ 		return ret;
+ 
+diff --git a/fs/f2fs/dir.c b/fs/f2fs/dir.c
+index 2e98f6fa9..40e0b9dab 100644
+--- a/fs/f2fs/dir.c
++++ b/fs/f2fs/dir.c
+@@ -94,7 +94,7 @@ int f2fs_init_casefolded_name(const struct inode *dir,
+ 		if ((int)fname->cf_name.len <= 0) {
+ 			kmem_cache_free(f2fs_cf_name_slab, fname->cf_name.name);
+ 			fname->cf_name.name = NULL;
+-			if (sb_has_strict_encoding(sb))
++			if (sb_has_enc_strict_mode(sb))
+ 				return -EINVAL;
+ 			/* fall back to treating name as opaque byte sequence */
+ 		}
+@@ -116,7 +116,7 @@ static int __f2fs_setup_filename(const struct inode *dir,
+ #ifdef CONFIG_FS_ENCRYPTION
+ 	fname->crypto_buf = crypt_name->crypto_buf;
+ #endif
+-	if (crypt_name->is_nokey_name) {
++	if (crypt_name->is_ciphertext_name) {
+ 		/* hash was decoded from the no-key name */
+ 		fname->hash = cpu_to_le32(crypt_name->hash);
+ 	} else {
+@@ -248,7 +248,7 @@ static int f2fs_match_ci_name(const struct inode *dir, const struct qstr *name,
+ 	 * In strict mode, ignore invalid names.  In non-strict mode,
+ 	 * fall back to treating them as opaque byte sequences.
+ 	 */
+-	if (res < 0 && !sb_has_strict_encoding(sb)) {
++	if (res < 0 && !sb_has_enc_strict_mode(sb)) {
+ 		res = name->len == entry.len &&
+ 				memcmp(name->name, entry.name, name->len) == 0;
+ 	} else {
+diff --git a/fs/f2fs/f2fs.h b/fs/f2fs/f2fs.h
+index 2eeb2c1bb..5de1f7036 100644
+--- a/fs/f2fs/f2fs.h
++++ b/fs/f2fs/f2fs.h
+@@ -3408,42 +3408,6 @@ static inline bool __is_valid_data_blkaddr(block_t blkaddr)
+ 	return true;
+ }
+ 
+-/**
+- * attach_page_private - Attach private data to a page.
+- * @page: Page to attach data to.
+- * @data: Data to attach to page.
+- *
+- * Attaching private data to a page increments the page's reference count.
+- * The data must be detached before the page will be freed.
+- */
+-static inline void attach_page_private(struct page *page, void *data)
+-{
+-	get_page(page);
+-	set_page_private(page, (unsigned long)data);
+-	SetPagePrivate(page);
+-}
+-
+-/**
+- * detach_page_private - Detach private data from a page.
+- * @page: Page to detach data from.
+- *
+- * Removes the data that was previously attached to the page and decrements
+- * the refcount on the page.
+- *
+- * Return: Data that was attached to the page.
+- */
+-static inline void *detach_page_private(struct page *page)
+-{
+-	void *data = (void *)page_private(page);
+-
+-	if (!PagePrivate(page))
+-		return NULL;
+-	ClearPagePrivate(page);
+-	set_page_private(page, 0);
+-	put_page(page);
+-
+-	return data;
+-}
+ 
+ /*
+  * file.c
+diff --git a/fs/f2fs/file.c b/fs/f2fs/file.c
+index c44231b86..4ad254118 100644
+--- a/fs/f2fs/file.c
++++ b/fs/f2fs/file.c
+@@ -3448,14 +3448,6 @@ static int f2fs_ioc_measure_verity(struct file *filp, unsigned long arg)
+ 	return fsverity_ioctl_measure(filp, (void __user *)arg);
+ }
+ 
+-static int f2fs_ioc_read_verity_metadata(struct file *filp, unsigned long arg)
+-{
+-	if (!f2fs_sb_has_verity(F2FS_I_SB(file_inode(filp))))
+-		return -EOPNOTSUPP;
+-
+-	return fsverity_ioctl_read_metadata(filp, (const void __user *)arg);
+-}
+-
+ static int f2fs_get_compress_blocks(struct file *filp, unsigned long arg)
+ {
+ 	struct inode *inode = file_inode(filp);
+@@ -4304,8 +4296,6 @@ static long __f2fs_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 		return f2fs_ioc_enable_verity(filp, arg);
+ 	case FS_IOC_MEASURE_VERITY:
+ 		return f2fs_ioc_measure_verity(filp, arg);
+-	case FS_IOC_READ_VERITY_METADATA:
+-		return f2fs_ioc_read_verity_metadata(filp, arg);
+ 	case F2FS_IOC_GET_COMPRESS_BLOCKS:
+ 		return f2fs_get_compress_blocks(filp, arg);
+ 	case F2FS_IOC_RELEASE_COMPRESS_BLOCKS:
+@@ -4618,7 +4608,6 @@ long f2fs_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+ 	case F2FS_IOC_RESIZE_FS:
+ 	case FS_IOC_ENABLE_VERITY:
+ 	case FS_IOC_MEASURE_VERITY:
+-	case FS_IOC_READ_VERITY_METADATA:
+ 	case F2FS_IOC_GET_COMPRESS_BLOCKS:
+ 	case F2FS_IOC_RELEASE_COMPRESS_BLOCKS:
+ 	case F2FS_IOC_RESERVE_COMPRESS_BLOCKS:
+diff --git a/fs/f2fs/namei.c b/fs/f2fs/namei.c
+index b628556c0..0ee7db80a 100644
+--- a/fs/f2fs/namei.c
++++ b/fs/f2fs/namei.c
+@@ -511,7 +511,7 @@ static struct dentry *f2fs_lookup(struct inode *dir, struct dentry *dentry,
+ 	}
+ 
+ 	err = f2fs_prepare_lookup(dir, dentry, &fname);
+-	generic_set_encrypted_ci_d_ops(dentry);
++	generic_set_encrypted_ci_d_ops(dir, dentry);
+ 	if (err == -ENOENT)
+ 		goto out_splice;
+ 	if (err)

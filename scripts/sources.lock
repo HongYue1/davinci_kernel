@@ -23,5 +23,9 @@
 : "${LS_PATCHES_REF:=560597ef77b87542dab3844123389c21a34373ab}"
 # AnyKernel3 packer
 : "${ANYKERNEL3_REF:=30600775cb6074c750861204af79d6a287af5733}"
+# PixelOS sm6150 kernel: its fs/f2fs (f2fs-stable linux-4.14.y + Android inline
+# crypto) replaces the older f2fs of LineageOS, DerpFest and crDroid. Pinned by
+# hand: scripts/goodies/patches/f2fs/pixelos-f2fs/*.patch are made against it.
+: "${PIXELOS_F2FS_REF:=7ab51670a346c1ef226e96d9a4b9a2a48c575fcf}"
 # Neutron clang release tag (clang-build-catalogue)
 : "${NEUTRON_TAG:=06092026}"
