@@ -456,6 +456,15 @@ apply_patches "scripts/goodies/patches/usb/dwc3-crashfix.patch"
 # on failure, so the error path must not free it again. Same file on all ROMs.
 echo "-- Applying ALSA pcm control error-path fix..."
 apply_patches "scripts/goodies/patches/audio/pcm-ctl-double-free.patch"
+# qcacld csr_get_cfg_max_tx_power(): no 0-byte malloc (error log on every
+# connect; PixelOS/crDroid have the check) and range-check the entry whose
+# power is returned (all ROMs).
+echo "-- Applying qcacld max tx power lookup fixes..."
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        apply_patches "scripts/goodies/patches/wlan/max-tx-power-nolen.patch" ;;
+esac
+apply_patches "scripts/goodies/patches/wlan/max-tx-power-loop.patch"
 
 # ufs-qcom PM QoS: create the knobs (pm_qos_enable, pm_qos_latency_us) and start with the vote off;
 # PixelOS and crDroid dropped UFS PM QoS from ufs-qcom altogether.
