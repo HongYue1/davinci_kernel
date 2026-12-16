@@ -5,13 +5,15 @@ virtual gpuss-max-step zone, polled every 100 ms) woke an idle CPU ten
 times a second whenever the AP was awake. While the zone is more than
 15 C below every enabled trip, re-arm the poll at 1 s instead; within the
 margin the configured rate is used, and passive polling is unchanged.
+Zones run by the low_limits governors act below their trips and keep
+their rate.
 
 ---
 diff --git a/drivers/thermal/thermal_core.c b/drivers/thermal/thermal_core.c
-index dbc763038..6b8c773aa 100644
+index dbc763038..e7352a81f 100644
 --- a/drivers/thermal/thermal_core.c
 +++ b/drivers/thermal/thermal_core.c
-@@ -333,6 +333,34 @@ static void thermal_zone_device_set_polling(struct workqueue_struct *queue,
+@@ -333,6 +333,38 @@ static void thermal_zone_device_set_polling(struct workqueue_struct *queue,
  		cancel_delayed_work(&tz->poll_queue);
  }
  
@@ -31,6 +33,10 @@ index dbc763038..6b8c773aa 100644
 +	    tz->temperature == THERMAL_TEMP_INVALID || !tz->ops->get_trip_temp)
 +		return delay;
 +
++	/* low_limits zones act below their (cold) trips: keep their rate */
++	if (tz->governor && !strncmp(tz->governor->name, "low_limits", 10))
++		return delay;
++
 +	for (i = 0; i < tz->trips; i++) {
 +		if (test_bit(i, &tz->trips_disabled))
 +			continue;
@@ -46,7 +52,7 @@ index dbc763038..6b8c773aa 100644
  static void monitor_thermal_zone(struct thermal_zone_device *tz)
  {
  	mutex_lock(&tz->lock);
-@@ -343,7 +371,7 @@ static void monitor_thermal_zone(struct thermal_zone_device *tz)
+@@ -343,7 +375,7 @@ static void monitor_thermal_zone(struct thermal_zone_device *tz)
  	else if (tz->polling_delay)
  		thermal_zone_device_set_polling(
  				system_freezable_power_efficient_wq,
