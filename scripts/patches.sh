@@ -143,6 +143,15 @@ if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
     apply_patches "scripts/goodies/patches/display/sde-pmqos/$ROM_IMPORT.patch"
 fi
 
+# Display: the SDE rotator holds a 75 us CPU_DMA_LATENCY vote on CPU0-3 while
+# any rotator session is open (inline rotation of 90/270-degree layers:
+# landscape video, games), keeping those cores out of power collapse; PixelOS
+# and crDroid ship without it.
+if [ "$ROM_IMPORT" = "lineageos" ] || [ "$ROM_IMPORT" = "derpfest" ]; then
+    echo "-- Applying display rotator pm_qos removal..."
+    apply_patches "scripts/goodies/patches/display/rot-pmqos/$ROM_IMPORT.patch"
+fi
+
 # Display and GPU driver hot paths: less CPU work per frame in the SDE
 # commit/IRQ path and per submission in kgsl, from Sultan Alsawaf's sm8150 4.14
 # kernel. Each ROM gets the subset its tree does not carry yet (crDroid and
