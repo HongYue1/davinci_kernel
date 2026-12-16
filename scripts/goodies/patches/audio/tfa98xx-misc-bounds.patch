@@ -1,0 +1,87 @@
+Subject: [PATCH] ASoC: tfa98xx: bound and check the misc device transfers
+
+The tfa_profile write handler copied the user buffer into a 100-byte stack
+array without checking its length. The tfa_rw write handler went on with
+an uninitialised buffer when the copy from user space failed, the tfa_rpc
+write handler leaked its buffer in that case, and the tfa_rpc read handler
+could copy an uninitialised buffer back to user space. Cut over-long
+profile names to the buffer, limit RPC messages to the 4 KiB DSP buffer they go
+through, fail cleanly on copy errors and hand out zeroed memory.
+
+---
+--- a/techpack/audio/asoc/codecs/tfa98xx/src/tfa98xx.c
++++ b/techpack/audio/asoc/codecs/tfa98xx/src/tfa98xx.c
+@@ -393,6 +393,9 @@
+ 	__tfa98xx_inputdev_check_register(tfa98xx, true);
+ }
+ 
++/* largest RPC message: send_tfa_cal_apr() maps one 4 KiB DSP buffer */
++#define TFA98XX_MISC_MAX_XFER	4096
++
+ #ifdef TFA_NON_DSP_SOLUTION
+ extern int send_tfa_cal_apr(void *buf, int cmd_size, bool bRead);
+ #else
+@@ -3225,7 +3228,6 @@
+ {
+ 	struct tfa98xx *tfa98xx = file->private_data;
+ 	char name[100] = { 0 };
+-	int ret = 0;
+ 	int profileID = 0;
+ 
+ 	pr_info("entry count=%d\n", (int)count);
+@@ -3239,7 +3241,9 @@
+ 		return -EINVAL;
+ 	}*/
+ 	memset(name, 0x00, sizeof(name));
+-	ret = copy_from_user(name, user_buf, count);
++	/* keep the NUL: a longer write is cut, as the HAL may pass a fixed-size buffer */
++	if (copy_from_user(name, user_buf, min(count, sizeof(name) - 1)))
++		return -EFAULT;
+ 	pr_info("profile name=%s\n", name);
+ 
+ 	/* search profile name and return ID. */
+@@ -3398,7 +3402,9 @@
+ 
+ 	data[0] = tfa98xx->reg;
+ 	if (copy_from_user(&data[1], user_buf, count)) {
+-		pr_err("copy to user space failed.\n");
++		pr_err("copy from user space failed.\n");
++		kfree(data);
++		return -EFAULT;
+ 	}
+ 
+ 
+@@ -3439,7 +3445,11 @@
+ 	uint8_t *buffer = NULL;
+     int ret = 0;
+ 
+-	buffer = kmalloc(count, GFP_KERNEL);
++	if (count == 0 || count > TFA98XX_MISC_MAX_XFER)
++		return -EINVAL;
++
++	/* zeroed: send_tfa_cal_apr() can return 0 without filling it */
++	buffer = kzalloc(count, GFP_KERNEL);
+ 	if (buffer == NULL) {
+ 		pr_err("[0x%x] can not allocate memory\n", tfa98xx->i2c->addr);
+ 		return -ENOMEM;
+@@ -3474,6 +3484,8 @@
+ 
+ 	if (count == 0)
+ 		return 0;
++	if (count > TFA98XX_MISC_MAX_XFER)
++		return -EINVAL;
+ 
+ 	/* msg_file.name is not used */
+ 	buffer = kmalloc(count, GFP_KERNEL);
+@@ -3481,8 +3493,10 @@
+ 		pr_err("[0x%x] can not allocate memory\n", tfa98xx->i2c->addr);
+ 		return  -ENOMEM;
+ 	}
+-	if (copy_from_user(buffer, user_buf, count))
++	if (copy_from_user(buffer, user_buf, count)) {
++		kfree(buffer);
+ 		return -EFAULT;
++	}
+ 
+ 	mutex_lock(&tfa98xx->dsp_lock);
+ 
