@@ -456,6 +456,9 @@ esac
 # (they filled the 128 KB log ring in ~10 min while charging); all 4 ROMs
 echo "-- Applying charger/fuel gauge log trim..."
 apply_patches "scripts/goodies/patches/power/chg-log-quiet.patch"
+# qpnp-qg: abs(raw_soc - soc > 2) in the cold SoC tracking branch (all 4 ROMs)
+echo "-- Applying qpnp-qg cold catch-up fix..."
+apply_patches "scripts/goodies/patches/power/qg-cold-abs.patch"
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
