@@ -230,6 +230,11 @@ case "$ROM_IMPORT" in
         apply_patches "scripts/goodies/patches/ufs/pm-qos-default-off.patch" ;;
 esac
 
+# msm_bus: a failed msm_bus_scale_register() returned the freed handle instead
+# of NULL (use after free on the next vote). Same code on all 4 ROMs.
+echo "-- Applying msm_bus registration fix..."
+apply_patches "scripts/goodies/patches/msm_bus/register-adhoc-uaf.patch"
+
 # RPM/RPMh sleep stats (/sys/power/system_sleep/stats, /sys/power/rpmh_stats/master_stats):
 # SoC deep-sleep (AOSD/CXSD) counters for battery tests. The driver only uses sysfs,
 # but its Kconfig depends on DEBUG_FS, which Android builds turn off.
