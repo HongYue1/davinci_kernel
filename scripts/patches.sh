@@ -372,6 +372,16 @@ fi
 # its 2 s wakelock (same code on all 4 ROMs; later CAF has the break).
 echo "-- Applying qcacld WoW roam preauth wakelock fix..."
 apply_patches "scripts/goodies/patches/wlan/wow-roam-preauth-wakelock.patch"
+# qcacld SAP assoc confirm: a failed BSSID lookup left the session id unset
+# (LOS/DerpFest) or leaked the confirm's IEs (PixelOS/crDroid return early).
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying qcacld SAP assoc confirm session fix..."
+        apply_patches "scripts/goodies/patches/wlan/sap-assoc-cnf-session.patch" ;;
+    *)
+        echo "-- Applying qcacld SAP assoc confirm IE leak fix..."
+        apply_patches "scripts/goodies/patches/wlan/sap-assoc-cnf-ies.patch" ;;
+esac
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."
