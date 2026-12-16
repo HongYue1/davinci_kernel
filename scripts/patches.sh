@@ -799,6 +799,10 @@ if grep -q '^CONFIG_REMOVE_PKT_LOG := n$' "$QCACLD_DEFCONFIG"; then
     printf '%s\n' 'ifeq ($(CONFIG_HELIUMPLUS), y)' 'CONFIG_WLAN_CUSTOM_DSCP_UP_MAP := y' \
         'CONFIG_WLAN_SEND_DSCP_UP_MAP_TO_FW := y' 'endif' >> "$QCACLD_DEFCONFIG"
 fi
+# qcacld tx: skb_unshare() fully copied every TCP clone (64 KB linear with TSO);
+# release the clone's socket accounting as the copy did, copy only a shared header.
+echo "-- Applying qcacld tx clone handling without the copy..."
+apply_patches "scripts/goodies/patches/wlan/tx-cow-head.patch"
 
 # thermal: the 100 ms polled gpuss-max-step zone (virtual sensor, no trip IRQ)
 # polls once a second while it is more than 15 C below its trips (all 4 ROMs)
