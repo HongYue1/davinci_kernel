@@ -426,6 +426,11 @@ else
     apply_patches "scripts/goodies/patches/dm-verity/common.patch"
 fi
 
+# ion CMA heap: a failed allocation freed its write-combined buffer without
+# the write-combine attribute (Google's Pixel 4a kernel, all ROMs)
+echo "-- Applying ion CMA heap free fix..."
+apply_patches "scripts/goodies/patches/ion/cma-free-attrs.patch"
+
 # i2c-qcom-geni: PixelOS clears the transfer error right before checking it,
 # so a failed message no longer ends the transfer.
 if [ "$ROM_IMPORT" = "pixelos" ]; then
