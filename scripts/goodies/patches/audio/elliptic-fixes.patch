@@ -1,0 +1,146 @@
+Subject: [PATCH] dsp: elliptic: no user copy under the fifo lock, quieter logs
+
+elliptic_data_push() copied user data with kfifo_from_user() while holding
+the IRQ-safe fifo lock, so the copy ran with interrupts off and failed on
+any non-resident user page. Copy to a local buffer first and push that.
+
+elliptic_data_cleanup() released a lock it never took; drop the unlock.
+
+ultrasound_apr_set_parameter() printed module_id before setting it, and
+every ultrasound message and parameter write was logged at error level;
+log them at debug level.
+
+---
+diff --git a/techpack/audio/dsp/apr_elliptic.c b/techpack/audio/dsp/apr_elliptic.c
+index a013ef2c6..a6451c945 100755
+--- a/techpack/audio/dsp/apr_elliptic.c
++++ b/techpack/audio/dsp/apr_elliptic.c
+@@ -169,14 +169,14 @@ int32_t ultrasound_apr_set_parameter(int32_t port_id, uint32_t param_id,
+ 	int32_t  ret = 0;
+ 	uint32_t module_id;
+ 
+-	pr_err("%s: port_id %x, param_id %x, module_id %x\n",
+-			__func__, port_id, param_id, module_id);
+-
+ 	if (port_id == ELLIPTIC_PORT_ID)
+ 		module_id = ELLIPTIC_ULTRASOUND_MODULE_TX;
+ 	else
+ 		module_id = ELLIPTIC_ULTRASOUND_MODULE_RX;
+ 
++	pr_debug("%s: port_id %x, param_id %x, module_id %x\n",
++			__func__, port_id, param_id, module_id);
++
+ 	ret = afe_set_parameter(port_id,
+ 		param_id, module_id,
+ 		(struct afe_ultrasound_set_params_t *)user_params,
+@@ -191,7 +191,7 @@ static int32_t process_version_msg(uint32_t *payload, uint32_t payload_size)
+ 	size_t copy_size = 0;
+ 	int32_t  ret = -1;
+ 
+-	pr_err("[ELUS]: %s() size:%d\n", __func__, payload_size);
++	pr_debug("[ELUS]: %s() size:%d\n", __func__, payload_size);
+ 
+ 	if (payload_size >= ELLIPTIC_VERSION_INFO_SIZE) {
+ 		pr_debug("[ELUS]: elliptic_version copied to local AP cache");
+@@ -214,7 +214,7 @@ static int32_t process_branch_msg(uint32_t *payload, uint32_t payload_size)
+ 	size_t copy_size = 0;
+ 	int32_t  ret = -1;
+ 
+-	pr_err("[ELUS]: %s() size:%d\n", __func__, payload_size);
++	pr_debug("[ELUS]: %s() size:%d\n", __func__, payload_size);
+ 
+ 	if (payload_size >= ELLIPTIC_BRANCH_INFO_SIZE) {
+ 		pr_debug("[ELUS]: elliptic_branch copied to local AP cache");
+@@ -237,7 +237,7 @@ static int32_t process_tag_msg(uint32_t *payload, uint32_t payload_size)
+ 	size_t copy_size = 0;
+ 	int32_t  ret = -1;
+ 
+-	pr_err("[ELUS]: %s() size:%d\n", __func__, payload_size);
++	pr_debug("[ELUS]: %s() size:%d\n", __func__, payload_size);
+ 
+ 	if (payload_size >= ELLIPTIC_TAG_INFO_SIZE) {
+ 		pr_debug("[ELUS]: elliptic_tag copied to local AP cache");
+@@ -260,7 +260,7 @@ static int32_t process_calibration_msg(uint32_t *payload, uint32_t payload_size)
+ 	size_t copy_size = 0;
+ 	int32_t  ret = -1;
+ 
+-	pr_err("[ELUS]: %s() size:%d\n", __func__, payload_size);
++	pr_debug("[ELUS]: %s() size:%d\n", __func__, payload_size);
+ 
+ 	if (payload_size >= ELLIPTIC_CALIBRATION_DATA_SIZE) {
+ 		pr_debug("[ELUS]: calibration_data copied to local AP cache");
+@@ -284,7 +284,7 @@ static int32_t process_calibration_v2_msg(uint32_t *payload, uint32_t payload_si
+ 	size_t copy_size = 0;
+ 	int32_t  ret = -1;
+ 
+-	pr_err("[ELUS]: %s() size:%d\n", __func__, payload_size);
++	pr_debug("[ELUS]: %s() size:%d\n", __func__, payload_size);
+ 
+ 	if (payload_size >= ELLIPTIC_CALIBRATION_V2_DATA_SIZE) {
+ 		pr_debug("[ELUS]: calibration_data copied to local AP cache");
+@@ -308,7 +308,7 @@ static int32_t process_ml_msg(uint32_t *payload, uint32_t payload_size)
+ 	size_t copy_size = 0;
+ 	int32_t  ret = -1;
+ 
+-	pr_err("[ELUS]: %s() size:%d\n", __func__, payload_size);
++	pr_debug("[ELUS]: %s() size:%d\n", __func__, payload_size);
+ 
+ 	if (payload_size >= ELLIPTIC_ML_DATA_SIZE) {
+ 		pr_debug("[ELUS]: ml_data copied to local AP cache");
+@@ -331,7 +331,7 @@ static int32_t process_diagnostics_msg(uint32_t *payload, uint32_t payload_size)
+ 	size_t copy_size = 0;
+ 	int32_t  ret = -1;
+ 
+-	pr_err("[ELUS]: %s() size:%d\n", __func__, payload_size);
++	pr_debug("[ELUS]: %s() size:%d\n", __func__, payload_size);
+ 
+ 	if (payload_size >= ELLIPTIC_DIAGNOSTICS_DATA_SIZE) {
+ 		pr_debug("[ELUS]: diagnostics_data copied to local AP cache");
+@@ -352,7 +352,7 @@ static int32_t process_sensorhub_msg(uint32_t *payload, uint32_t payload_size)
+ {
+ 	int32_t  ret = 0;
+ 
+-	pr_err("[ELUS]: %s, paramId:%u, size:%d\n",
++	pr_debug("[ELUS]: %s, paramId:%u, size:%d\n",
+ 			__func__, payload[1], payload_size);
+ 
+ 	return ret;
+diff --git a/techpack/audio/dsp/elliptic/elliptic.c b/techpack/audio/dsp/elliptic/elliptic.c
+index 6bd61fd72..d07e6b06a 100755
+--- a/techpack/audio/dsp/elliptic/elliptic.c
++++ b/techpack/audio/dsp/elliptic/elliptic.c
+@@ -211,7 +211,6 @@ int elliptic_data_initialize(struct elliptic_data
+ 
+ int elliptic_data_cleanup(struct elliptic_data *elliptic_data)
+ {
+-	spin_unlock(&elliptic_data->fifo_isr_spinlock);
+ 	kfifo_free(&elliptic_data->fifo_isr);
+ 	return 0;
+ }
+@@ -302,6 +301,7 @@ int elliptic_data_push(int deviceid,
+ 	struct elliptic_data *elliptic_data;
+ 	unsigned int fifo_result;
+ 	static uint8_t zero_pad_buffer[ELLIPTIC_MSG_BUF_SIZE];
++	uint8_t user_copy[ELLIPTIC_MSG_BUF_SIZE];
+ 
+ 	err = 0;
+ 	fifo_result = 0;
+@@ -310,6 +310,18 @@ int elliptic_data_push(int deviceid,
+ 	if (buffer_size > ELLIPTIC_MSG_BUF_SIZE)
+ 		return -EINVAL;
+ 
++	/*
++	 * Copy user data before taking the IRQ-safe fifo lock: a user copy
++	 * may fault and must not run with interrupts off.
++	 */
++	if (data_source == ELLIPTIC_DATA_PUSH_FROM_USERSPACE) {
++		if (copy_from_user(user_copy, (const char __user *)buffer,
++				   buffer_size))
++			return -EFAULT;
++		buffer = (const char *)user_copy;
++		data_source = ELLIPTIC_DATA_PUSH_FROM_KERNEL;
++	}
++
+ 	zeros_to_pad = ELLIPTIC_MSG_BUF_SIZE - buffer_size;
+ 
+ 	i = 0;
