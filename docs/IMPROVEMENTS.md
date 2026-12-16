@@ -8,13 +8,22 @@ is more speed without paying for it in battery life.
 Numbers below were measured on a Mi 9T running LineageOS unless noted.
 "Opt-in" means the default build does not change behaviour; you turn it on.
 
-The newest set (dm-verity priority, the shared-memory, fence, filesystem and
-sysfs speedups, the f2fs discard and casefold fixes, the scheduler and idle
-overhead cuts, the memory-latency governor change and the ThinLTO limit) was
-measured together against the previous build, in a single short run: app
-launch medians Settings -3.2%, Contacts -4.0%, Camera -1.4%, Documents
-unchanged; janky frames 0.4% -> 0.1% (p90 frame time 19 ms in both); deep
-idle time unchanged.
+## Highlights
+
+The biggest measured differences against the stock ROM kernels:
+
+| Area | What changed | Measured |
+|---|---|---|
+| Storage | UFS on blk-mq with mq-deadline | Cold app launch while another app writes: Documents 1076 -> 865 ms, Settings 992 -> 842 ms; worst read stall 104 -> 41 ms |
+| Storage | Writeback throttling (wbt) on top | Same test, wbt off vs on: Documents 845 -> 490 ms, Settings 734 -> 576 ms, Camera 620 -> 460 ms |
+| Battery | UFS power-QoS vote off | Big cores in deep idle during heavy writes: 24% -> 88% |
+| Battery | Display and GPU latency votes relaxed | Little cluster deep idle +39%; CPU0-1 0% -> 57-65% under light redraw |
+| GPU/display | Sultan Alsawaf's hot paths | GPU and display driver CPU time per frame about -37% |
+| Memory | No per-cgroup kernel memory accounting | Idle kernel CPU samples -36%; unreclaimable slab 259 -> 202 MB |
+| Code size | Intended ThinLTO inlining limit | About 14% less kernel code (fits the A55 instruction caches) |
+
+Each line is its own A/B on the same phone and ROM; details are in the
+sections below. Small changes are listed too, with their (small) numbers.
 
 ## CPU and scheduler
 
@@ -36,6 +45,9 @@ idle time unchanged.
   cross-file inlining limit: about 14% less kernel code, which fits the small
   A55 instruction caches better.
 - **ARMv8.1 atomics (LSE)** for locks and counters on all eight cores.
+- **32-bit vDSO** on LineageOS, DerpFest and crDroid (PixelOS had it): 32-bit
+  apps and media services read the clock in user space instead of making a
+  system call each time; 64-bit processes also get CLOCK_BOOTTIME there.
 - **Less overhead on every wakeup and idle entry**: a run-queue lock taken
   only for WALT (which is off) and a debug-only idle event log are skipped.
 - **Memory-latency governor reads its CPU counters in parallel** instead of
@@ -62,6 +74,14 @@ idle time unchanged.
 
 ## Memory and zram
 
+- **No per-cgroup kernel memory accounting** by default (as Qualcomm's own
+  sm8150 kernels boot with `cgroup.memory=nokmem,nosocket`): Android creates
+  hundreds of memory cgroups, and each one got its own copies of the slab
+  caches, which reclaim then walked one by one. Idle kernel CPU samples -36%,
+  unreclaimable slab 259 -> 202 MB, launches equal or slightly faster.
+  `cgroup.memory=kmem,socket` turns it back on.
+- **kswapd stops escalating once nothing waits for memory** (Sultan
+  Alsawaf's change; PixelOS had it): gentler background reclaim.
 - **Multi-generational LRU** (MGLRU) on LineageOS and crDroid (PixelOS and
   DerpFest ship their own).
 - **zram**: LZ4 1.10 by default, 3 GiB, swap-in reads one page at a time
@@ -84,6 +104,13 @@ idle time unchanged.
   checkpoint on the next fsync (upstream fix; crDroid had it).
 - **f2fs discard thread stops waking every 50 ms** once /data is more than 80%
   full with nothing to discard (upstream fix; PixelOS had it).
+- **UFS on blk-mq with mq-deadline** instead of the legacy cfq queue, plus
+  writeback throttling: reads no longer queue behind a big background write.
+  Cold app launch while another app writes: Documents 1076 -> 865 ms,
+  Settings 992 -> 842 ms, Camera 790 -> 729 ms (cfq vs mq-deadline); with
+  writeback throttling on top (default 2 ms target) Documents 845 -> 490 ms,
+  Settings 734 -> 576 ms, Camera 620 -> 460 ms. Launches with no background
+  writer are unchanged; the background writer gets 133 instead of 152 MB/s.
 - **UFS storage wakes up faster**: the clock-ungate work after an idle gap runs
   at high priority on LineageOS and DerpFest, and the UFS power-QoS settings
   can now be tuned at runtime.
