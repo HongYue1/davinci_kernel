@@ -9,6 +9,10 @@ source scripts/goodies/kernelsu.sh
 chmod +x scripts/goodies/baseband.sh
 source scripts/goodies/baseband.sh
 
+# Root logging: per-su-call and per-spawn info lines down to debug level
+apply_patches "scripts/goodies/patches/susfs/ksu-log-debug.patch" \
+              "scripts/goodies/patches/security/bbg-log-debug.patch"
+
 # NoMount
 chmod +x scripts/goodies/nomount.sh
 source scripts/goodies/nomount.sh

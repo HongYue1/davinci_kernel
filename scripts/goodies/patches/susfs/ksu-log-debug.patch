@@ -1,0 +1,80 @@
+KernelSU: log su redirections and app spawns at debug level
+
+Every su call by a root-granted app printed four info lines (stat, faccessat,
+execve redirection, 'su found') and every zygote spawn one 'handle_setresuid'
+line: on the phone they were 2600 of the kernel log lines in 44 minutes,
+pushing everything else out of the 128 KiB ring. Keep them as pr_debug.
+
+---
+--- a/KernelSU/kernel/feature/sucompat.c
++++ b/KernelSU/kernel/feature/sucompat.c
+@@ -237,7 +237,7 @@
+     if (likely(memcmp(path, su_path, sizeof(su_path))))
+         goto do_orig_execve;
+ 
+-    pr_info("sys_execve su found\n");
++    pr_debug("sys_execve su found\n");
+ 
+     tmp_fd = get_unused_fd_flags(O_CLOEXEC);
+     if (tmp_fd < 0) {
+@@ -346,11 +346,11 @@
+     if (likely(memcmp(filename, su_path, sizeof(su_path))))
+         return -EINVAL;
+ 
+-    pr_info("do_execveat_common su found\n");
++    pr_debug("do_execveat_common su found\n");
+ 
+     old_cred = override_creds(ksu_cred);
+     if (is_ksud_exists()) {
+-        pr_info("%s su->sh!\n", __func__);
++        pr_debug("%s su->sh!\n", __func__);
+     } else {
+         pr_info("no ksud found, don't process execve for su!");
+         revert_creds(old_cred);
+@@ -535,7 +535,7 @@
+ 
+     old_cred = override_creds(ksu_cred);
+     if (is_ksud_exists()) {
+-        pr_info("ksu_handle_faccessat su->sh!\n");
++        pr_debug("ksu_handle_faccessat su->sh!\n");
+         memcpy((void *)((*filename)->name), sh_path, sizeof(sh_path));
+     } else {
+         pr_info("no ksud found, don't process faccessat for su!");
+@@ -574,7 +574,7 @@
+     if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
+         old_cred = override_creds(ksu_cred);
+         if (is_ksud_exists()) {
+-            pr_info("ksu_handle_faccessat su->sh!\n");
++            pr_debug("ksu_handle_faccessat su->sh!\n");
+             *filename_user = sh_user_path();
+         } else {
+             pr_info("no ksud found, don't process faccessat for su!");
+@@ -614,7 +614,7 @@
+ 
+     old_cred = override_creds(ksu_cred);
+     if (is_ksud_exists()) {
+-        pr_info("ksu_handle_stat: su->sh!\n");
++        pr_debug("ksu_handle_stat: su->sh!\n");
+         memcpy((void *)((*filename)->name), sh_path, sizeof(sh_path));
+     } else {
+         pr_info("no ksud found, don't process stat for su!");
+@@ -659,7 +659,7 @@
+     if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
+         old_cred = override_creds(ksu_cred);
+         if (is_ksud_exists()) {
+-            pr_info("ksu_handle_stat su->sh!\n");
++            pr_debug("ksu_handle_stat su->sh!\n");
+             *filename_user = sh_user_path();
+         } else {
+             pr_info("no ksud found, don't process stat for su!");
+--- a/KernelSU/kernel/hook/setuid_hook.c
++++ b/KernelSU/kernel/hook/setuid_hook.c
+@@ -148,7 +148,7 @@
+     }
+ 
+     if (old_uid != new_uid) {
+-        pr_info("handle_setresuid from %d to %d\n", old_uid, new_uid);
++        pr_debug("handle_setresuid from %d to %d\n", old_uid, new_uid);
+     }
+ 
+     if (ksu_is_allow_uid_for_current(new_uid)) {
