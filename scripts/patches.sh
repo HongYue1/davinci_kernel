@@ -481,6 +481,15 @@ if [ "$ROM_IMPORT" = "crdroid" ]; then
 else
     apply_patches "scripts/goodies/patches/audio/tfa98xx-misc-bounds.patch"
 fi
+
+# clk-cpu-osm: fast switch rounded a target at policy->max up to the next
+# table frequency, above the limit when the max sits between two entries
+# (Google's Pixel 4a kernel; crDroid and PixelOS have it)
+case "$ROM_IMPORT" in
+    lineageos|derpfest)
+        echo "-- Applying OSM fast switch max fix..."
+        apply_patches "scripts/goodies/patches/clk/osm-fast-switch-max.patch" ;;
+esac
 # icnss, UFS and SDE rotator suspend/resume run async (Pixel 4a): they no
 # longer serialise every suspend and resume. crDroid already has all three.
 case "$ROM_IMPORT" in

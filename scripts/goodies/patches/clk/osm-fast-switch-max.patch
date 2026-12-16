@@ -1,0 +1,28 @@
+Subject: [PATCH] clk: qcom: osm: do not fast switch above policy->max
+
+osm_cpufreq_fast_switch() picked the lowest table frequency at or above
+the target (CPUFREQ_RELATION_L). schedutil clamps the target to
+policy->max, so a max between two table entries (scaling_max_freq,
+thermal or userspace limits) was rounded up past the limit. Use
+CPUFREQ_RELATION_H at the max.
+
+From Google's android-msm-sunfish-4.14 kernel (648bde63ad14).
+
+---
+--- a/drivers/clk/qcom/clk-cpu-osm.c
++++ b/drivers/clk/qcom/clk-cpu-osm.c
+@@ -607,9 +607,12 @@
+ osm_cpufreq_fast_switch(struct cpufreq_policy *policy, unsigned int target_freq)
+ {
+ 	int index;
++	unsigned int relation;
+ 
+-	index = cpufreq_frequency_table_target(policy, target_freq,
+-							CPUFREQ_RELATION_L);
++	relation = target_freq < policy->max ? CPUFREQ_RELATION_L :
++					       CPUFREQ_RELATION_H;
++
++	index = cpufreq_frequency_table_target(policy, target_freq, relation);
+ 	if (index < 0)
+ 		return 0;
+ 
