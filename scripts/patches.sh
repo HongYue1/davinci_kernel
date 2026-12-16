@@ -340,6 +340,10 @@ if grep -q '^CONFIG_DP_TRACE := y$' "$QCACLD_DEFCONFIG"; then
     echo "-- Disabling qcacld DP trace..."
     sed -i 's/^CONFIG_DP_TRACE := y$/CONFIG_DP_TRACE := n/' "$QCACLD_DEFCONFIG"
 fi
+# qcacld: a WoW wake for roam preauth fell through to 'return' and never took
+# its 2 s wakelock (same code on all 4 ROMs; later CAF has the break).
+echo "-- Applying qcacld WoW roam preauth wakelock fix..."
+apply_patches "scripts/goodies/patches/wlan/wow-roam-preauth-wakelock.patch"
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."

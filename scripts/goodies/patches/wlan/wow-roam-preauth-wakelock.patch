@@ -1,0 +1,19 @@
+Subject: [PATCH] qcacld-3.0: hold the roam preauth wakelock on a WoW preauth wake
+
+wma_acquire_wow_wakelock() sets wl/ms for WOW_REASON_ROAM_PREAUTH_START
+and then falls through into 'default: return', so the 2 s preauth
+wakelock is never taken and the host may suspend again while the
+supplicant runs the roam authentication. Add the missing break, as later
+CAF wlan-cld3.driver.lnx.2.0 releases have.
+
+---
+--- a/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c
++++ b/drivers/staging/qcacld-3.0/core/wma/src/wma_features.c
+@@ -2351,6 +2351,7 @@ static void wma_acquire_wow_wakelock(t_wma_handle *wma, int wake_reason)
+ 	case WOW_REASON_ROAM_PREAUTH_START:
+ 		wl = &wma->roam_preauth_wl;
+ 		ms = WMA_ROAM_PREAUTH_WAKE_LOCK_DURATION;
++		break;
+ 	default:
+ 		return;
+ 	}
