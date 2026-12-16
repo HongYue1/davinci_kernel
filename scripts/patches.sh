@@ -822,6 +822,10 @@ fi
 # the elements like cfg80211 does. Same code on all ROMs.
 echo "-- Applying qcacmn MBSSID parsing bounds..."
 apply_patches "scripts/goodies/patches/wlan/scan-mbssid-bounds.patch"
+# qdf_mem_free(): only frees above the pre-alloc threshold can be pre-alloc
+# chunks, so skip the locked table walk for the rest (CLO 0fedc360, all ROMs)
+echo "-- Applying qdf small-free pre-alloc skip..."
+apply_patches "scripts/goodies/patches/wlan/qdf-free-prealloc-skip.patch"
 
 # Common configs for 4.14
 echo "-- Tuning default configs..."

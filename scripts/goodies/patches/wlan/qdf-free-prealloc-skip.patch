@@ -1,0 +1,49 @@
+Subject: [PATCH] qdf: skip the pre-alloc table walk for small frees
+
+Every qdf_mem_free() called wcnss_prealloc_put(), which walks the whole
+pre-alloc table under an irqsave spinlock. Pre-alloc chunks are only
+handed out for requests above WCNSS_PRE_ALLOC_GET_THRESHOLD, so a
+smaller kmalloc object can never be one: check ksize() first, as CLO
+qca-wifi-host-cmn 0fedc360 does.
+
+---
+--- a/drivers/staging/qca-wifi-host-cmn/qdf/linux/src/qdf_mem.c
++++ b/drivers/staging/qca-wifi-host-cmn/qdf/linux/src/qdf_mem.c
+@@ -1060,6 +1060,16 @@
+ {
+ 	return wcnss_prealloc_put(ptr);
+ }
++
++/*
++ * Pre-allocated chunks are only handed out for requests larger than
++ * WCNSS_PRE_ALLOC_GET_THRESHOLD, so a smaller kmalloc object can never be
++ * one of them: skip the locked walk of the whole pre-alloc table for it.
++ */
++static inline bool qdf_might_be_prealloc(void *ptr)
++{
++	return ksize(ptr) > WCNSS_PRE_ALLOC_GET_THRESHOLD;
++}
+ #else
+ static inline void *qdf_mem_prealloc_get(size_t size)
+ {
+@@ -1070,6 +1080,11 @@
+ {
+ 	return false;
+ }
++
++static inline bool qdf_might_be_prealloc(void *ptr)
++{
++	return false;
++}
+ #endif /* CONFIG_WCNSS_MEM_PRE_ALLOC */
+ 
+ static int qdf_mem_malloc_flags(void)
+@@ -1674,7 +1689,7 @@
+ 	if (!ptr)
+ 		return;
+ 
+-	if (qdf_mem_prealloc_put(ptr))
++	if (qdf_might_be_prealloc(ptr) && qdf_mem_prealloc_put(ptr))
+ 		return;
+ 
+ 	qdf_mem_kmalloc_dec(ksize(ptr));
