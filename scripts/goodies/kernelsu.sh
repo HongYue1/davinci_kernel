@@ -55,6 +55,9 @@ STRICT_PATCHES=0 apply_patches "$SUSFS_PATCH"
 # Its readdir hooks look up every entry's inode before checking the caller's
 # uid; check the uid first (same result, no lookup for system processes).
 apply_patches "scripts/goodies/patches/susfs/readdir-app-uid-precheck.patch"
+# Its static hash tables are sized for far more entries than SUSFS ever holds
+# (~768 KiB of .bss); shrink them, lookups only touch one bucket.
+apply_patches "scripts/goodies/patches/susfs/hashtable-size.patch"
 echo "CONFIG_KSU_SUSFS=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> $MAIN_DEFCONFIG
 echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> $MAIN_DEFCONFIG

@@ -1,0 +1,38 @@
+susfs: size the static hash tables for their real use
+
+SUS_AVD_ALLOWED_HLIST (16 bits), SUS_KSTAT_HLIST and OPEN_REDIRECT_HLIST
+(14 bits each) are static arrays of hlist heads: 512 + 128 + 128 KiB of
+.bss that stays resident, for tables that hold a few dozen entries. Lookups
+only touch one bucket, so 8/10/8 bits keep the chains short and give the
+memory back.
+
+---
+--- a/fs/susfs.c
++++ b/fs/susfs.c
+@@ -137,7 +137,7 @@
+ }
+ 
+ static DEFINE_MUTEX(susfs_mutex_lock_sus_avd_allowed_hlist);
+-static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 16);
++static DEFINE_HASHTABLE(SUS_AVD_ALLOWED_HLIST, 8);
+ 
+ struct susfs_sus_av_rule {
+ 	struct hlist_node node;
+@@ -969,7 +969,7 @@
+ /* sus_kstat */
+ #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT
+ static DEFINE_MUTEX(susfs_mutex_lock_sus_kstat);
+-static DEFINE_HASHTABLE(SUS_KSTAT_HLIST, 14);
++static DEFINE_HASHTABLE(SUS_KSTAT_HLIST, 10);
+ 
+ extern int calculate_f_flags_wrapper(struct vfsmount *mnt);
+ extern int statfs_by_dentry_wrapper(struct dentry *dentry, struct kstatfs *buf);
+@@ -1572,7 +1572,7 @@
+ /* open_redirect */
+ #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
+ static DEFINE_MUTEX(susfs_mutex_lock_open_redirect);
+-static DEFINE_HASHTABLE(OPEN_REDIRECT_HLIST, 14);
++static DEFINE_HASHTABLE(OPEN_REDIRECT_HLIST, 8);
+ DEFINE_SRCU(susfs_srcu_open_redirect);
+ 
+ void susfs_add_open_redirect(void __user **user_info) {
