@@ -1,0 +1,63 @@
+Subject: [PATCH] netfilter: xt_IDLETIMER: push the timer out at most once per jiffy
+
+The target took the global timestamp_lock, read the boottime clock and
+called mod_timer() for every packet. netd applies it to every rx and tx
+packet of the cellular and Wi-Fi interfaces. When the timer was already
+pushed out in the current jiffy and is active, the new expiry and
+timestamp would differ by less than one jiffy, so skip the work.
+The first packet after the timer expired (active == false) and the first
+one after resume still take the full path.
+
+---
+diff --git a/net/netfilter/xt_IDLETIMER.c b/net/netfilter/xt_IDLETIMER.c
+index 736579b2e..4eca4911c 100644
+--- a/net/netfilter/xt_IDLETIMER.c
++++ b/net/netfilter/xt_IDLETIMER.c
+@@ -65,6 +65,7 @@ struct idletimer_tg {
+ 	struct notifier_block pm_nb;
+ 
+ 	int timeout;
++	unsigned long last_reset; /* jiffies of the last timer push-out */
+ 	unsigned int refcnt;
+ 	bool work_pending;
+ 	bool send_nl_msg;
+@@ -252,6 +253,8 @@ static int idletimer_resume(struct notifier_block *notifier,
+ 			spin_unlock_bh(&timestamp_lock);
+ 			break;
+ 		}
++		/* expires moves back below: the next packet must push it out */
++		WRITE_ONCE(timer->last_reset, now - 1);
+ 		/* since jiffies are not updated when suspended now represents
+ 		 * the time it would have suspended */
+ 		if (time_after(timer->timer.expires, now)) {
+@@ -337,6 +340,7 @@ static int idletimer_tg_create(struct idletimer_tg_info *info)
+ 	info->timer->delayed_timer_trigger.tv_nsec = 0;
+ 	info->timer->work_pending = false;
+ 	info->timer->uid = 0;
++	info->timer->last_reset = jiffies - 1;
+ 	get_monotonic_boottime(&info->timer->last_modified_timer);
+ 
+ 	info->timer->pm_nb.notifier_call = idletimer_resume;
+@@ -393,6 +397,7 @@ static void reset_timer(const struct idletimer_tg_info *info,
+ 	get_monotonic_boottime(&timer->last_modified_timer);
+ 	mod_timer(&timer->timer,
+ 			msecs_to_jiffies(info->timeout * 1000) + now);
++	WRITE_ONCE(timer->last_reset, now);
+ 	spin_unlock_bh(&timestamp_lock);
+ }
+ 
+@@ -410,6 +415,14 @@ static unsigned int idletimer_tg_target(struct sk_buff *skb,
+ 
+ 	BUG_ON(!info->timer);
+ 
++	/* Already pushed out in this jiffy while active: the new expiry and
++	 * last_modified_timer would differ by less than one jiffy, so skip
++	 * the global lock, the clock read and mod_timer() for this packet.
++	 */
++	if (READ_ONCE(info->timer->last_reset) == now &&
++	    READ_ONCE(info->timer->active))
++		return XT_CONTINUE;
++
+ 	info->timer->active = true;
+ 
+ 	if (time_before(info->timer->timer.expires, now)) {
