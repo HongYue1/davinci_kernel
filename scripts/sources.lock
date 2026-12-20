@@ -7,18 +7,18 @@
 # Override one input for a test run: export the variable before build.sh.
 
 # KernelSU fork (BakaSU) - setup.sh and the KernelSU clone
-: "${BAKASU_REF:=963810b7a14406599ced98b8d64107921b01a951}"
+: "${BAKASU_REF:=3048ad8f707e6b72bb9f49da910a1a8e703f085a}"
 # NonGKI_Kernel_Build_2nd - SUSFS 4.14 patch, SUSFS inline hooks, ReKernel
 : "${NONGKI_REF:=9cf4a5cf8598f4ed0cb4ecf3513702eaf0d32a4b}"
 # Baseband Guard
 : "${BBG_REF:=48d9fdea643bcb41d204541400e9d8656b97a54f}"
 # NoMount (release tag)
-: "${NOMOUNT_REF:=v2.3.1}"
+: "${NOMOUNT_REF:=v2.4.0}"
 # Droidspaces kernel patches and systemd backports
-: "${DROIDSPACES_OSS_REF:=7a4822dc5996bec1d01eb2627960c41b1ed482a1}"
-: "${DROIDSPACES_BACKPORTS_REF:=be24159e5cc264b4491f5416d8efd9504031c42b}"
+: "${DROIDSPACES_OSS_REF:=0595f961392fe755ef0da6dacc592064d41cc3a7}"
+: "${DROIDSPACES_BACKPORTS_REF:=20b71baa54ea2041c5c7a82047f3e83584588c6d}"
 # Lineage_Hide procfs scrub
-: "${LINEAGE_HIDE_REF:=11ed106914bf5aa76ffd39e40cca5b623ee0b273}"
+: "${LINEAGE_HIDE_REF:=6bdfdc8242224469f31241a53892653997aeae7d}"
 # TheSillyOk kernel_ls_patches (fix_lto, kpatch_fix)
 : "${LS_PATCHES_REF:=560597ef77b87542dab3844123389c21a34373ab}"
 # AnyKernel3 packer
